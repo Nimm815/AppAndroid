@@ -16,8 +16,10 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.fragment.app.DialogFragment;
 
+import vn.edu.taskmanager.calendar.EventTimeRules;
 import vn.edu.taskmanager.data.LocalStore;
 import vn.edu.taskmanager.data.Reminder;
+import vn.edu.taskmanager.reminder.ReminderRules;
 import vn.edu.taskmanager.reminder.ReminderScheduler;
 
 import java.text.SimpleDateFormat;
@@ -209,6 +211,21 @@ public class EventEditorDialog extends DialogFragment {
                     return;
                 }
             }
+            // TC15: chặn trước khi ghi LocalStore, tạo công việc liên kết hoặc đặt chuông.
+            // Sự kiện cả ngày chiếm 00:00 → 00:00 hôm sau.
+            int start = isAllDay ? 0 : EventTimeRules.minutes(startTime);
+            int end = isAllDay ? EventTimeRules.DAY_MINUTES : EventTimeRules.minutes(endTime);
+            LocalStore.Entry conflict = EventTimeRules.findConflict(store.entries("event"), selectedDate, start, end, eventId);
+            if (conflict != null) {
+                String mine = isAllDay ? "Sự kiện cả ngày" : "Khoảng " + startTime + "–" + endTime;
+                new AlertDialog.Builder(requireContext())
+                        .setTitle("Trùng giờ")
+                        .setMessage(mine + " trùng với “" + conflict.title + "” (" + EventTimeRules.range(conflict)
+                                + "). Hãy chọn giờ hoặc ngày khác; sự kiện chưa được lưu.")
+                        .setPositiveButton("Đồng ý", null)
+                        .show();
+                return;
+            }
 
             LocalStore.Entry entry = old != null ? old : new LocalStore.Entry();
             entry.type = "event";
@@ -234,9 +251,12 @@ public class EventEditorDialog extends DialogFragment {
             }
 
             // Xử lý lời nhắc đi kèm (UC11)
-            handleReminderForEvent(requireContext(), entry, spinnerReminder.getSelectedItemPosition(), isAllDay, startTime, selectedDate);
+            int reminderChoice = spinnerReminder.getSelectedItemPosition();
+            handleReminderForEvent(requireContext(), entry, reminderChoice, isAllDay, startTime, selectedDate);
 
             if (getActivity() instanceof MainActivity) {
+                // TC17: người dùng vừa chủ động bật nhắc cho sự kiện.
+                if (reminderChoice > 0) ((MainActivity) getActivity()).requestReminderPermissions();
                 ((MainActivity) getActivity()).entrySaved(entry);
                 ((MainActivity) getActivity()).refreshWorkspace();
             }
@@ -318,14 +338,10 @@ public class EventEditorDialog extends DialogFragment {
             reminder.eventReminderMinutes = 0;
         } else if (reminderChoice == 2) { // Trước 15 phút
             reminder.eventReminderMinutes = 15;
-            String[] parts = startTimeStr.split(":");
-            int h = Integer.parseInt(parts[0]);
-            int m = Integer.parseInt(parts[1]) - 15;
-            if (m < 0) {
-                h = (h - 1 + 24) % 24;
-                m += 60;
-            }
-            reminder.time = String.format(Locale.ROOT, "%02d:%02d", h, m);
+            // Sự kiện 00:00–00:14 thì giờ nhắc rơi vào ngày hôm trước.
+            String[] moment = ReminderRules.eventReminderMoment(dateStr, startTimeStr, 15);
+            reminder.date = moment[0];
+            reminder.time = moment[1];
         } else { // Đúng lúc
             reminder.eventReminderMinutes = 0;
             reminder.time = startTimeStr;

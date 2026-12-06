@@ -17,6 +17,14 @@ public class TaskFiltersTest {
         assertTrue(TaskFilters.matchesSearch(task, "  "));
     }
 
+    /** TC07: từ khóa có dấu (kể cả chữ Đ) khớp tiêu đề viết có dấu lẫn không dấu. */
+    @Test public void accentedQueryMatchesAccentedAndPlainTitles() {
+        assertTrue(TaskFilters.matchesSearch(new Task("Đọc sách tiếng Anh"), "Đọc"));
+        assertTrue(TaskFilters.matchesSearch(new Task("Doc tai lieu"), "Đọc"));
+        assertTrue(TaskFilters.matchesSearch(new Task("Đọc báo buổi sáng"), "báo buổi"));
+        assertFalse(TaskFilters.matchesSearch(new Task("Viết báo cáo tuần"), "Đọc"));
+    }
+
     @Test public void statusAndPriorityFiltersCanBeCombined() {
         Task task = new Task("Ôn bài");
         task.priority = 3;

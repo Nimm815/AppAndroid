@@ -44,6 +44,24 @@ public class DailyHistory {
             write(new ArrayList<>(merged.values()), false);
         }
     }
+    /** Tỷ lệ tổng hợp của một ngày = trung bình mức hoàn thành các mục trong ngày đó; -1 nếu không có mục nào. */
+    public static int dayRate(List<Row> rows, String date) {
+        int sum = 0, count = 0;
+        for (Row row : rows) if (row.date.equals(date)) { sum += Math.max(0, Math.min(100, row.progress)); count++; }
+        return count == 0 ? -1 : Math.round(sum / (float) count);
+    }
+    /** Số mục đạt 100% trong ngày. */
+    public static int dayDone(List<Row> rows, String date) {
+        int done = 0;
+        for (Row row : rows) if (row.date.equals(date) && row.progress >= 100) done++;
+        return done;
+    }
+    /** Tổng số mục của ngày. */
+    public static int dayCount(List<Row> rows, String date) {
+        int count = 0;
+        for (Row row : rows) if (row.date.equals(date)) count++;
+        return count;
+    }
     public void sync(List<Task> tasks, List<LocalStore.Entry> habits, String today) {
         synchronized (DailyHistory.class) { write(reconcile(rows(), tasks, habits, today)); }
     }

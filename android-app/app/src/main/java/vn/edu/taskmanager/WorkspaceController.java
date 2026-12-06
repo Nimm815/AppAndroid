@@ -214,7 +214,8 @@ public class WorkspaceController {
         reminder.targetName = habit.name;
         reminder.time = habit.reminderTime.substring(0, 5);
         reminder.repeatType = habit.weekdays == 127 ? Reminder.REPEAT_DAILY : Reminder.REPEAT_WEEKDAYS;
-        reminder.isEnabled = true;
+        // TC16: hàm này chạy mỗi lần tải thói quen từ máy chủ (kể cả khi mở app); giữ công tắc người dùng đã tắt.
+        reminder.isEnabled = old == null || old.isEnabled;
         reminder.isFromEvent = false;
         reminder.daysOfWeek = new ArrayList<>();
         for (int index = 0; index < 7; index++) {
@@ -222,15 +223,8 @@ public class WorkspaceController {
             reminder.daysOfWeek.add(index == 6 ? Calendar.SUNDAY : index + Calendar.MONDAY);
         }
         ReminderScheduler.schedule(activity, reminder);
-        if (!ReminderScheduler.hasNotificationPermission(activity)) {
-            new AlertDialog.Builder(activity).setTitle("Cần cấp quyền thông báo")
-                    .setMessage("Đã lưu giờ nhắc. Hãy bật quyền thông báo để nhận nhắc việc.")
-                    .setPositiveButton("Cài đặt", (dialog, which) -> {
-                        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                        intent.setData(Uri.fromParts("package", activity.getPackageName(), null));
-                        activity.startActivity(intent);
-                    }).setNegativeButton("Để sau", null).show();
-        }
+        // TC17: không hiện hộp thoại quyền ở đây vì hàm cũng chạy khi mở màn hình;
+        // luồng lưu thói quen (người dùng chủ động) gọi MainActivity.requestReminderPermissions().
     }
 
     private void cancelHabitReminder(String habitId) {
@@ -254,6 +248,8 @@ public class WorkspaceController {
         cacheRemoteHabit(habit);
         activity.showSelectedDay();
         selectTab(0);
+        // TC17: người dùng vừa lưu thói quen có bật nhắc.
+        if (habit.reminderEnabled) activity.requestReminderPermissions();
     }
 
     public void close() {
@@ -415,13 +411,14 @@ public class WorkspaceController {
                     else activity.findViewById(R.id.calendarTodayBtn).performClick();
                 }).show());
 
+        // TC17: banner dùng chung luồng xin quyền của MainActivity (hỏi hệ thống nếu còn được, nếu không mở Cài đặt).
         View openPerm = activity.findViewById(R.id.btnOpenNotificationSettings);
         if (openPerm != null) {
-            openPerm.setOnClickListener(v -> {
-                Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                intent.setData(Uri.fromParts("package", activity.getPackageName(), null));
-                activity.startActivity(intent);
-            });
+            openPerm.setOnClickListener(v -> activity.requestReminderPermissions());
+        }
+        View exactBanner = activity.findViewById(R.id.reminderExactBanner);
+        if (exactBanner != null) {
+            exactBanner.setOnClickListener(v -> activity.openExactAlarmSettings());
         }
     }
 
@@ -788,7 +785,8 @@ public class WorkspaceController {
         int visible = 0;
         for (LocalStore.Entry habit : habits) {
             if (!habitsOnly && (date.compareTo(habit.created) < 0 || !isScheduledDay(habit, date))) continue;
-            if (!habit.title.toLowerCase(Locale.ROOT).contains(keyword)) continue;
+            // TC07: tìm thói quen không phân biệt dấu, giống tìm công việc (gõ "doc sach" ra "Đọc sách").
+            if (!keyword.isEmpty() && !vn.edu.taskmanager.util.VietnameseUtils.containsIgnoreAccents(habit.title, keyword)) continue;
             visible++;
             boolean completed = habit.days.contains(date) || habit.progressOn(date) >= 100;
             if (completed) done++;
@@ -1451,7 +1449,12 @@ public class WorkspaceController {
         for (int i = 0; i < displayCount; i++) {
             JournalItem item = visible.get(i);
             if (!item.date.equals(previousDate)) {
-                text(rows, MainActivity.displayDate(item.date), 12);
+                // TC13: tiêu đề ngày kèm tỷ lệ tổng hợp mọi công việc/thói quen của ngày đó,
+                // tính trên lịch sử đã lưu nên không đổi theo bộ lọc hay thao tác ở ngày sau.
+                int rate = vn.edu.taskmanager.data.DailyHistory.dayRate(allHistory, item.date);
+                text(rows, MainActivity.displayDate(item.date) + (rate < 0 ? "" : " · Hoàn thành " + rate + "% ("
+                        + vn.edu.taskmanager.data.DailyHistory.dayDone(allHistory, item.date) + "/"
+                        + vn.edu.taskmanager.data.DailyHistory.dayCount(allHistory, item.date) + " mục xong)"), 12);
                 previousDate = item.date;
             }
 
@@ -1786,6 +1789,14 @@ public class WorkspaceController {
     // =========================================================================
     // UC10: QUẢN LÝ LỊCH & UC11: QUẢN LÝ NHẮC VIỆC
     // =========================================================================
+    boolean isShowingReminders() {
+        return tab == 2 && calendarSubTab == 1;
+    }
+
+    void refreshVisibleReminders() {
+        if (isShowingReminders()) renderRemindersListView();
+    }
+
     private void refreshCalendar() {
         View calContainer = activity.findViewById(R.id.calendarScheduleContainer);
         View remContainer = activity.findViewById(R.id.calendarRemindersContainer);
@@ -1930,19 +1941,12 @@ public class WorkspaceController {
             return;
         }
 
-        // Kiểm tra sự kiện trùng giờ (UC10)
+        // TC15: dùng cùng quy tắc khoảng giờ với form và API để chỉ ra dữ liệu cũ đang trùng.
+        java.util.Map<String, String> syncConflicts = vn.edu.taskmanager.sync.WorkspaceSync.eventConflicts(activity);
         for (int i = 0; i < dayEvents.size(); i++) {
             LocalStore.Entry event = dayEvents.get(i);
-            boolean isConflict = false;
-            for (int j = 0; j < dayEvents.size(); j++) {
-                if (i != j) {
-                    LocalStore.Entry other = dayEvents.get(j);
-                    if (event.time.equals(other.time) && !event.time.equals("00:00")) {
-                        isConflict = true;
-                        break;
-                    }
-                }
-            }
+            LocalStore.Entry overlapping = vn.edu.taskmanager.calendar.EventTimeRules.findConflict(dayEvents, event);
+            boolean isConflict = overlapping != null;
 
             LinearLayout card = card(list);
             card.setOnClickListener(v -> EventEditorDialog.create(event.id, event.date).show(activity.getSupportFragmentManager(), "event_editor"));
@@ -1970,13 +1974,23 @@ public class WorkspaceController {
 
             if (isConflict) {
                 TextView tvConflict = new TextView(activity);
-                tvConflict.setText("  ·  Trùng giờ");
+                tvConflict.setText("  ·  Trùng giờ với “" + overlapping.title + "” ("
+                        + vn.edu.taskmanager.calendar.EventTimeRules.range(overlapping) + ")");
                 tvConflict.setTextSize(12);
                 tvConflict.setTextColor(Color.rgb(220, 50, 50));
                 topRow.addView(tvConflict);
             }
 
             card.addView(topRow);
+
+            String syncConflict = syncConflicts.get(event.id);
+            if (syncConflict != null) {
+                TextView tvSync = new TextView(activity);
+                tvSync.setText("Chưa đồng bộ: " + syncConflict + " Chạm để sửa giờ rồi lưu lại.");
+                tvSync.setTextSize(12);
+                tvSync.setTextColor(Color.rgb(220, 50, 50));
+                card.addView(tvSync);
+            }
 
             // Tiêu đề sự kiện
             TextView tvTitle = new TextView(activity);
@@ -2086,9 +2100,12 @@ public class WorkspaceController {
             SwitchCompat sw = new SwitchCompat(activity);
             sw.setChecked(reminder.isEnabled);
             sw.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                // TC16: lưu trạng thái trước rồi mới đặt/hủy chuông (ReminderScheduler.schedule lưu cả khi tắt).
                 reminder.isEnabled = isChecked;
                 ReminderScheduler.schedule(activity, reminder);
                 refreshCalendar();
+                // TC17: chỉ xin quyền khi người dùng chủ động bật.
+                if (isChecked) activity.requestReminderPermissions();
             });
             card.addView(sw);
 

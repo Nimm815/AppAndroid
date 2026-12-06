@@ -34,9 +34,16 @@ public final class WorkspaceSyncWorker extends Worker {
         @POST("api/calendar-events") Call<CalendarEvent> create(@Body Map<String,Object> body);
         @PUT("api/calendar-events/{id}") Call<CalendarEvent> update(@Path("id") int id,@Body Map<String,Object> body);
         @DELETE("api/calendar-events/{id}") Call<Void> delete(@Path("id") int id);
+        @GET("api/reminders") Call<List<RemoteReminder>> reminders();
+        @POST("api/reminders") Call<RemoteReminder> createReminder(@Body Map<String,Object> body);
+        @PUT("api/reminders/{id}") Call<RemoteReminder> updateReminder(@Path("id") int id,@Body Map<String,Object> body);
+        @DELETE("api/reminders/{id}") Call<Void> deleteReminder(@Path("id") int id);
     }
     static final class CalendarEvent {
         int eventId; String title,description,startTime,endTime; Boolean allDay;
+    }
+    static final class RemoteReminder {
+        int reminderId; Integer taskId,eventId; String title,remindAt,repeatRule; Boolean isEnabled;
     }
 
     private final Gson gson = new Gson();
@@ -52,17 +59,31 @@ public final class WorkspaceSyncWorker extends Worker {
             state.edit().putString("status","Đăng nhập để đồng bộ công việc và lịch; dữ liệu cục bộ vẫn được giữ.").apply();
             return Result.success();
         }
+        boolean remindersOnly = getInputData().getBoolean(WorkspaceSync.REMINDERS_ONLY, false);
         try {
+            CalendarApi calendar=service(vn.edu.taskmanager.BuildConfig.HABIT_URL,context).create(CalendarApi.class);
+            if (remindersOnly) {
+                syncReminders(context, calendar);
+                return Result.success();
+            }
+
             TaskDatabase db=TaskDatabase.getInstance(context);
             LegacyTaskListImporter.importOnce(context,db);
             TaskApi tasks=service(vn.edu.taskmanager.BuildConfig.TASK_URL,context).create(TaskApi.class);
-            CalendarApi calendar=service(vn.edu.taskmanager.BuildConfig.HABIT_URL,context).create(CalendarApi.class);
             syncTasks(context,db,tasks);
-            syncEvents(context,calendar);
-            state.edit().putString("status","Đã đồng bộ công việc, danh sách và sự kiện lịch lên MySQL.").apply();
+            // Thứ tự: tạo/sửa sự kiện (cha) → lời nhắc (con, cần ID sự kiện trên server) → xóa sự kiện đã bỏ.
+            Set<String> localEvents=syncEvents(context,calendar);
+            syncReminders(context,calendar);
+            deleteRemovedEvents(context,calendar,localEvents);
+            Map<String,String> conflicts=WorkspaceSync.eventConflicts(context);
+            String status=conflicts.isEmpty()?"Đã đồng bộ công việc, danh sách, sự kiện và nhắc việc lên MySQL."
+                    :"Đã đồng bộ các mục khác; "+conflicts.size()+" sự kiện trùng giờ hoặc không hợp lệ chưa lưu lên máy chủ: "
+                    +String.join(" ",conflicts.values());
+            state.edit().putString("status",status).apply();
             return Result.success();
         } catch(Exception error) {
             if(isStopped())return Result.failure();
+            if (remindersOnly) return Result.retry();
             String message=error.getMessage()==null?error.getClass().getSimpleName():error.getMessage();
             state.edit().putString("status","Chưa đồng bộ MySQL: "+message+". Dữ liệu cục bộ vẫn được giữ; ứng dụng sẽ thử lại.").apply();
             return Result.retry();
@@ -176,15 +197,22 @@ public final class WorkspaceSyncWorker extends Worker {
         if("URGENT".equals(value))return 1;if("HIGH".equals(value))return 3;if("LOW".equals(value))return 4;return 2;
     }
 
-    private void syncEvents(Context context,CalendarApi api)throws Exception {
+    /**
+     * TC15: tạo/sửa từng sự kiện. 409 trùng giờ hoặc 400 dữ liệu sai chỉ đánh dấu đúng bản ghi đó
+     * (giữ bản cục bộ để sửa) rồi tiếp tục các sự kiện khác. Ánh xạ ID được lưu ngay sau mỗi thao tác.
+     * Trả về id cục bộ của mọi sự kiện còn tồn tại để bước xóa biết sự kiện nào đã bị bỏ.
+     */
+    private Set<String> syncEvents(Context context,CalendarApi api)throws Exception {
         SharedPreferences state=WorkspaceSync.state(context);
         Map<String,Integer> ids=readIds(state,"remote_events");
+        Map<String,String> sent=readStrings(state,"remote_event_sent");
+        Map<String,String> conflicts=new LinkedHashMap<>();
         List<CalendarEvent> remote=execute(api.events());
         Map<Integer,CalendarEvent> byId=new HashMap<>();for(CalendarEvent e:remote)byId.put(e.eventId,e);
         LocalStore store=new LocalStore(context);List<LocalStore.Entry> entries=store.entries("event");
         Set<Integer> mapped=new HashSet<>(ids.values());
         for(CalendarEvent value:remote)if(!mapped.contains(value.eventId)) {
-            LocalStore.Entry local=findMatchingEvent(entries,value);
+            LocalStore.Entry local=findMatchingEvent(entries,value,ids.keySet());
             if(local==null) {
                 local=new LocalStore.Entry();local.id="server-event-"+value.eventId;local.type="event";
                 local.title=value.title==null?"":value.title;local.body=value.description==null?"":value.description;
@@ -193,29 +221,174 @@ public final class WorkspaceSyncWorker extends Worker {
                 local.progress=allDay?1:0;
                 local.label=allDay?"all_day":"end:"+timeOf(value.endTime);
                 store.saveFromSync(local);entries.add(local);
+                sent.put(local.id,gson.toJson(eventBody(local)));
             }
             ids.put(local.id,value.eventId);mapped.add(value.eventId);
+            saveEventState(state,ids,sent);
         }
         Set<String> keys=new HashSet<>();
         for(LocalStore.Entry entry:entries) {
             if("server_api".equals(entry.sourceType))continue;
-            keys.add(entry.id);Map<String,Object> body=eventBody(entry);
-            Integer id=ids.get(entry.id);CalendarEvent saved;
-            if(id!=null&&byId.containsKey(id))saved=execute(api.update(id,body));else saved=execute(api.create(body));
-            ids.put(entry.id,saved.eventId);
+            keys.add(entry.id);Map<String,Object> body=eventBody(entry);String json=gson.toJson(body);
+            Integer id=ids.get(entry.id);boolean exists=id!=null&&byId.containsKey(id);
+            if(exists&&json.equals(sent.get(entry.id)))continue; // không gửi lại dữ liệu chưa đổi
+            try {
+                CalendarEvent saved=exists?execute(api.update(id,body)):execute(api.create(body));
+                ids.put(entry.id,saved.eventId);sent.put(entry.id,json);
+                saveEventState(state,ids,sent);
+            } catch(SyncException error) {
+                if(error.code==409&&"EVENT_OVERLAP".equals(error.apiCode)||error.code==400)
+                    conflicts.put(entry.id,"“"+entry.title+"” "+entry.date+" "+vn.edu.taskmanager.calendar.EventTimeRules.range(entry)
+                            +": "+error.apiMessage);
+                else throw error;
+            }
         }
-        for(String key:new ArrayList<>(ids.keySet()))if(!keys.contains(key)) {
-            executeVoid(api.delete(ids.get(key)));ids.remove(key);
-        }
-        state.edit().putString("remote_events",gson.toJson(ids)).apply();
+        state.edit().putString("event_conflicts",gson.toJson(conflicts)).apply();
+        return keys;
     }
+
+    /** Xóa trên server các sự kiện đã bị xóa cục bộ; xóa lời nhắc con trước rồi mới xóa cha. */
+    private void deleteRemovedEvents(Context context,CalendarApi api,Set<String> localEvents)throws Exception {
+        SharedPreferences state=WorkspaceSync.state(context);
+        Map<String,Integer> ids=readIds(state,"remote_events");
+        Map<String,String> sent=readStrings(state,"remote_event_sent");
+        List<String> removed=new ArrayList<>();
+        for(String key:ids.keySet())if(!localEvents.contains(key))removed.add(key);
+        if(removed.isEmpty())return;
+        List<RemoteReminder> reminders=execute(api.reminders());
+        Map<String,Integer> reminderIds=readIds(state,"remote_reminders");
+        Map<String,String> reminderSent=readStrings(state,"remote_reminder_sent");
+        for(String key:removed) {
+            int remoteEvent=ids.get(key);
+            for(RemoteReminder child:reminders)if(child.eventId!=null&&child.eventId==remoteEvent) {
+                deleteIgnoringMissing(api.deleteReminder(child.reminderId));
+                String local=findLocalKey(reminderIds,child.reminderId);
+                if(local!=null){reminderIds.remove(local);reminderSent.remove(local);}
+                state.edit().putString("remote_reminders",gson.toJson(reminderIds))
+                        .putString("remote_reminder_sent",gson.toJson(reminderSent)).apply();
+            }
+            deleteIgnoringMissing(api.delete(remoteEvent));
+            ids.remove(key);sent.remove(key);
+            saveEventState(state,ids,sent); // ghi nhận tiến độ từng bản ghi nếu bị ngắt giữa chừng
+        }
+    }
+
+    /**
+     * TC16: đồng bộ hai chiều lời nhắc gắn sự kiện (loại API đang hỗ trợ).
+     * So sánh ba bên: bản cục bộ, bản trên server và bản đã thống nhất lần trước (remote_reminder_sent):
+     * chỉ server đổi → tải về và đặt/hủy chuông; cục bộ đổi → PUT; server mất → máy khác đã xóa.
+     * Lời nhắc tự do / thói quen chưa có API nên chỉ lưu trên thiết bị.
+     */
+    private void syncReminders(Context context,CalendarApi api)throws Exception {
+        SharedPreferences state=WorkspaceSync.state(context);
+        Map<String,Integer> eventIds=readIds(state,"remote_events");
+        Map<String,Integer> ids=readIds(state,"remote_reminders");
+        Map<String,String> sent=readStrings(state,"remote_reminder_sent");
+        LocalStore store=new LocalStore(context);
+        List<RemoteReminder> remote=execute(api.reminders());
+        Map<Integer,RemoteReminder> byId=new HashMap<>();for(RemoteReminder r:remote)byId.put(r.reminderId,r);
+        Map<Integer,String> eventLocalByRemote=new HashMap<>();
+        for(Map.Entry<String,Integer> e:eventIds.entrySet())eventLocalByRemote.put(e.getValue(),e.getKey());
+
+        // 1. Lời nhắc mới từ máy khác → tạo trên thiết bị này.
+        Set<Integer> mapped=new HashSet<>(ids.values());
+        for(RemoteReminder value:remote) {
+            if(value.eventId==null||mapped.contains(value.reminderId))continue;
+            String localEvent=eventLocalByRemote.get(value.eventId);
+            if(localEvent==null)continue;
+            Reminder local=store.findReminderByEvent(localEvent);
+            if(local!=null&&ids.containsKey(local.id))continue;
+            if(local==null) {
+                local=new Reminder();
+                applyRemote(local,value,localEvent,store.find(localEvent));
+                vn.edu.taskmanager.reminder.ReminderScheduler.saveAndScheduleFromSync(context,local);
+            }
+            ids.put(local.id,value.reminderId);sent.put(local.id,canonical(value));mapped.add(value.reminderId);
+            saveReminderState(state,ids,sent);
+        }
+
+        // 2. Lời nhắc sự kiện trên thiết bị → gửi lên hoặc nhận thay đổi.
+        Set<String> localKeys=new HashSet<>();
+        for(Reminder local:store.reminders()) {
+            if(!local.isFromEvent&&!Reminder.TARGET_EVENT.equals(local.targetType))continue;
+            localKeys.add(local.id);
+            Integer remoteEvent=eventIds.get(local.targetId);
+            if(remoteEvent==null)continue; // sự kiện cha chưa lên server (ví dụ đang trùng giờ)
+            Map<String,Object> body=reminderBody(local,remoteEvent);String mine=canonical(body);
+            Integer id=ids.get(local.id);RemoteReminder current=id==null?null:byId.get(id);
+            if(id!=null&&current==null) {
+                if(mine.equals(sent.get(local.id))) { // máy khác đã xóa, cục bộ không đổi → xóa theo
+                    vn.edu.taskmanager.reminder.ReminderScheduler.cancel(context,local);
+                    store.deleteReminderFromSync(local.id);
+                    ids.remove(local.id);sent.remove(local.id);localKeys.remove(local.id);
+                    saveReminderState(state,ids,sent);
+                    continue;
+                }
+                id=null; // cục bộ đã sửa sau đó → tạo lại
+            }
+            if(current!=null) {
+                String theirs=canonical(current);
+                if(mine.equals(theirs)){sent.put(local.id,mine);saveReminderState(state,ids,sent);continue;}
+                if(mine.equals(sent.get(local.id))) { // chỉ server đổi → nhận về máy này
+                    applyRemote(local,current,local.targetId,store.find(local.targetId));
+                    vn.edu.taskmanager.reminder.ReminderScheduler.saveAndScheduleFromSync(context,local);
+                    sent.put(local.id,theirs);saveReminderState(state,ids,sent);
+                    continue;
+                }
+            }
+            RemoteReminder saved=id==null?execute(api.createReminder(body)):execute(api.updateReminder(id,body));
+            ids.put(local.id,saved.reminderId);sent.put(local.id,canonical(saved));
+            saveReminderState(state,ids,sent);
+        }
+
+        // 3. Lời nhắc đã xóa trên thiết bị → xóa trên server.
+        for(String key:new ArrayList<>(ids.keySet()))if(!localKeys.contains(key)) {
+            deleteIgnoringMissing(api.deleteReminder(ids.get(key)));
+            ids.remove(key);sent.remove(key);
+            saveReminderState(state,ids,sent);
+        }
+    }
+
+    private Map<String,Object> reminderBody(Reminder r,int remoteEvent) {
+        String date=r.date==null||r.date.isEmpty()?LocalStore.today():r.date;
+        Map<String,Object> body=new LinkedHashMap<>();
+        body.put("title",r.title==null||r.title.isBlank()?"Nhắc việc":r.title);
+        body.put("eventId",remoteEvent);
+        body.put("remindAt",date+"T"+safeTime(r.time)+":00");
+        body.put("repeatRule",vn.edu.taskmanager.reminder.ReminderRules.toApiRule(r.repeatType,r.daysOfWeek));
+        body.put("enabled",r.isEnabled);
+        return body;
+    }
+    private String canonical(Map<String,Object> b) {
+        return b.get("title")+"|"+b.get("eventId")+"|"+minute(String.valueOf(b.get("remindAt")))+"|"+b.get("repeatRule")+"|"+b.get("enabled");
+    }
+    private String canonical(RemoteReminder r) {
+        return r.title+"|"+r.eventId+"|"+minute(r.remindAt)+"|"+(r.repeatRule==null?"ONCE":r.repeatRule)+"|"+!Boolean.FALSE.equals(r.isEnabled);
+    }
+    private String minute(String dateTime){return dateTime!=null&&dateTime.length()>=16?dateTime.substring(0,16):String.valueOf(dateTime);}
+    private void applyRemote(Reminder local,RemoteReminder value,String localEvent,LocalStore.Entry event) {
+        local.title=value.title==null?"":value.title;
+        local.targetType=Reminder.TARGET_EVENT;local.targetId=localEvent;local.isFromEvent=true;
+        local.targetName="Sự kiện: "+(event==null?local.title:event.title);
+        if(value.remindAt!=null&&value.remindAt.length()>=16){local.date=value.remindAt.substring(0,10);local.time=value.remindAt.substring(11,16);}
+        vn.edu.taskmanager.reminder.ReminderRules.applyApiRule(value.repeatRule,local);
+        local.isEnabled=!Boolean.FALSE.equals(value.isEnabled);
+        boolean onTime=event==null||vn.edu.taskmanager.calendar.EventTimeRules.isAllDay(event)
+                ||(Objects.equals(event.date,local.date)&&Objects.equals(safeTime(event.time),local.time));
+        local.eventReminderMinutes=onTime?0:15;
+    }
+
     private Map<String,Object> eventBody(LocalStore.Entry e) {
-        boolean allDay="all_day".equals(e.label)||e.progress==1;
-        String start=allDay?e.date+"T00:00:00":e.date+"T"+safeTime(e.time)+":00";
-        String end;
-        if(allDay)end=addDays(e.date,1)+"T00:00:00";
-        else {String time=e.label!=null&&e.label.startsWith("end:")?e.label.substring(4):"";
-            if(time.isBlank())time=addMinutes(safeTime(e.time),30);end=e.date+"T"+time+":00";}
+        boolean allDay=vn.edu.taskmanager.calendar.EventTimeRules.isAllDay(e);
+        String start,end;
+        if(allDay){start=e.date+"T00:00:00";end=addDays(e.date,1)+"T00:00:00";}
+        else {
+            // Chuẩn hóa như form/màn hình Lịch: dữ liệu cũ thiếu giờ kết thúc = bắt đầu + 30 phút, tối đa 24:00.
+            int from=vn.edu.taskmanager.calendar.EventTimeRules.start(e),to=vn.edu.taskmanager.calendar.EventTimeRules.end(e);
+            start=e.date+"T"+vn.edu.taskmanager.calendar.EventTimeRules.text(from)+":00";
+            end=to>=vn.edu.taskmanager.calendar.EventTimeRules.DAY_MINUTES?addDays(e.date,1)+"T00:00:00"
+                    :e.date+"T"+vn.edu.taskmanager.calendar.EventTimeRules.text(to)+":00";
+        }
         Map<String,Object> body=new LinkedHashMap<>();body.put("title",e.title);body.put("description",e.body);
         body.put("startTime",start);body.put("endTime",end);body.put("allDay",allDay);return body;
     }
@@ -225,18 +398,51 @@ public final class WorkspaceSyncWorker extends Worker {
         if(value!=null&&value.length()>=16){entry.date=value.substring(0,10);entry.time=value.substring(11,16);}
         else {entry.date=LocalStore.today();entry.time="09:00";}
     }
-    private LocalStore.Entry findMatchingEvent(List<LocalStore.Entry> entries,CalendarEvent remote){
+    /** Ghép sự kiện server với bản cục bộ chưa ánh xạ có cùng tên, ngày và giờ bắt đầu; hai sự kiện cùng tên/ngày vẫn có thể là hai bản ghi. */
+    private LocalStore.Entry findMatchingEvent(List<LocalStore.Entry> entries,CalendarEvent remote,Set<String> mappedLocal){
         String date=remote.startTime!=null&&remote.startTime.length()>=10?remote.startTime.substring(0,10):"";
-        for(LocalStore.Entry local:entries)if(Objects.equals(local.title,remote.title)&&Objects.equals(local.date,date))return local;
+        boolean allDay=Boolean.TRUE.equals(remote.allDay);
+        for(LocalStore.Entry local:entries) {
+            if(mappedLocal.contains(local.id))continue;
+            if(!Objects.equals(local.title,remote.title)||!Objects.equals(local.date,date))continue;
+            if(allDay?vn.edu.taskmanager.calendar.EventTimeRules.isAllDay(local)
+                    :Objects.equals(safeTime(local.time),timeOf(remote.startTime)))return local;
+        }
         return null;
     }
     private String addDays(String date,int days){try{java.time.LocalDate parsed=java.time.LocalDate.parse(date);return parsed.plusDays(days).toString();}catch(Exception e){return LocalStore.today();}}
-    private String addMinutes(String time,int amount){try{return java.time.LocalTime.parse(time).plusMinutes(amount).toString()+":00";}catch(Exception e){return "09:30:00";}}
+    private void saveEventState(SharedPreferences state,Map<String,Integer> ids,Map<String,String> sent){
+        state.edit().putString("remote_events",gson.toJson(ids)).putString("remote_event_sent",gson.toJson(sent)).apply();
+    }
+    private void saveReminderState(SharedPreferences state,Map<String,Integer> ids,Map<String,String> sent){
+        state.edit().putString("remote_reminders",gson.toJson(ids)).putString("remote_reminder_sent",gson.toJson(sent)).apply();
+    }
+    private String findLocalKey(Map<String,Integer> ids,int remote){for(Map.Entry<String,Integer> e:ids.entrySet())if(e.getValue()==remote)return e.getKey();return null;}
+    private void deleteIgnoringMissing(Call<Void> call)throws Exception{
+        try{executeVoid(call);}catch(SyncException error){if(error.code!=404)throw error;}
+    }
+    private Map<String,String> readStrings(SharedPreferences p,String key){try{java.lang.reflect.Type type=new com.google.gson.reflect.TypeToken<Map<String,String>>(){}.getType();Map<String,String> v=gson.fromJson(p.getString(key,"{}"),type);return v==null?new LinkedHashMap<>():v;}catch(Exception e){return new LinkedHashMap<>();}}
 
     private TaskList findListByTitle(TaskDatabase db,String title){for(TaskListWithTasks row:db.taskListDao().allLists())if(Objects.equals(row.list.title,title))return row.list;return null;}
     private String findLocalListId(Map<String,Integer> ids,int remote){for(Map.Entry<String,Integer> e:ids.entrySet())if(e.getValue()==remote)return e.getKey();return null;}
     private Map<String,Integer> readIds(SharedPreferences p,String key){try{java.lang.reflect.Type type=new com.google.gson.reflect.TypeToken<Map<String,Integer>>(){}.getType();Map<String,Integer> v=gson.fromJson(p.getString(key,"{}"),type);return v==null?new LinkedHashMap<>():v;}catch(Exception e){return new LinkedHashMap<>();}}
-    private <T>T execute(Call<T> call)throws Exception{Response<T> r=call.execute();if(!r.isSuccessful())throw new SyncException("HTTP "+r.code()+" "+(r.errorBody()==null?"":r.errorBody().string()));return r.body();}
-    private void executeVoid(Call<Void> call)throws Exception{Response<Void> r=call.execute();if(!r.isSuccessful())throw new SyncException("HTTP "+r.code()+" "+(r.errorBody()==null?"":r.errorBody().string()));}
-    private static final class SyncException extends Exception{SyncException(String message){super(message);}}
+    private <T>T execute(Call<T> call)throws Exception{Response<T> r=call.execute();if(!r.isSuccessful())throw failure(r);return r.body();}
+    private void executeVoid(Call<Void> call)throws Exception{Response<Void> r=call.execute();if(!r.isSuccessful())throw failure(r);}
+    private SyncException failure(Response<?> response)throws java.io.IOException{
+        String body=response.errorBody()==null?"":response.errorBody().string();
+        String code=null,message=body;
+        try{
+            Map<?,?> json=gson.fromJson(body,Map.class);
+            if(json!=null){
+                if(json.get("code")!=null)code=String.valueOf(json.get("code"));
+                if(json.get("message")!=null)message=String.valueOf(json.get("message"));
+            }
+        }catch(RuntimeException ignored){}
+        return new SyncException(response.code(),code,message);
+    }
+    /** Lỗi HTTP có mã nghiệp vụ, ví dụ 409 EVENT_OVERLAP khác 409 EVENT_HAS_REMINDERS. */
+    static final class SyncException extends Exception{
+        final int code;final String apiCode,apiMessage;
+        SyncException(int code,String apiCode,String apiMessage){super("HTTP "+code+" "+apiMessage);this.code=code;this.apiCode=apiCode;this.apiMessage=apiMessage;}
+    }
 }

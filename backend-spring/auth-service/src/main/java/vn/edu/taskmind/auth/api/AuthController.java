@@ -33,6 +33,13 @@ public class AuthController {
 
     public record Credentials(String email, String password, String fullName) { }
 
+    static String normalizeAndValidateEmail(String value) {
+        if (value == null || value.length() > 255 || !value.trim().matches("[^ @]+@[^ @]+\\.[^ @]+")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Email không hợp lệ");
+        }
+        return value.trim().toLowerCase(Locale.ROOT);
+    }
+
     private static String email(Credentials credentials) {
         if (credentials == null || credentials.email() == null || credentials.email().length() > 255
                 || !credentials.email().trim().matches("[^ @]+@[^ @]+\\.[^ @]+")) {
@@ -49,6 +56,13 @@ public class AuthController {
         byte[] salt = new byte[16];
         RANDOM.nextBytes(salt);
         return "pbkdf2-sha256$600000$" + Base64.getEncoder().encodeToString(salt) + "$" + derive(password, salt);
+    }
+
+    static String hashAdminPassword(String password) {
+        if (password == null || password.length() < 8 || password.length() > 128) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mật khẩu cần 8–128 ký tự");
+        }
+        return hashPassword(password);
     }
 
     private static String derive(String password, byte[] salt) {

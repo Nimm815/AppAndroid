@@ -9,31 +9,29 @@ export function ActivityPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
-  const [kind, setKind] = useState('all')
-  const [range, setRange] = useState('30')
+  const [action, setAction] = useState('ALL')
   const [page, setPage] = useState(0)
   const load = async () => {
     setLoading(true); setError('')
-    try { setData(await getActivityLogs({ search, kind, range, page, size: 10 })) }
+    try { setData(await getActivityLogs({ search, action, page, size: 10 })) }
     catch (err) { setData(null); setError(errorText(err)) }
     finally { setLoading(false) }
   }
-  useEffect(() => { load() }, [search, kind, range, page]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load() }, [search, action, page]) // eslint-disable-line react-hooks/exhaustive-deps
   const rows = data?.content || []
   return <>
     <section className="stats-grid activity-stats">
-      <Stat icon={<Activity size={17}/>} label="Nhóm ngày và loại" value={data?.totalElements} tone="violet"/>
+      <Stat icon={<Activity size={17}/>} label="Thao tác quản trị" value={data?.totalElements} tone="violet"/>
     </section>
     <section className="panel activity-log-panel">
-      <div className="users-panel-heading"><div><div className="panel-title">Tổng hợp công việc và thói quen</div><div className="panel-subtitle">Số bản ghi theo ngày và loại, không hiển thị tên hoặc ghi chú riêng tư.</div></div><button className="button button-light" onClick={load} disabled={loading}><RefreshCw size={14}/> Làm mới</button></div>
+      <div className="users-panel-heading"><div><div className="panel-title">Nhật ký thao tác quản trị</div><div className="panel-subtitle">Theo dõi tài khoản nào được tạo, chỉnh sửa, khóa, mở khóa hoặc xóa.</div></div><button className="button button-light" onClick={load} disabled={loading}><RefreshCw size={14}/> Làm mới</button></div>
       <div className="subpage-toolbar">
-        <label className="table-search"><Search size={15}/><input aria-label="Lọc theo ngày" placeholder="Lọc ngày YYYY-MM-DD..." value={search} onChange={e => { setSearch(e.target.value); setPage(0) }}/></label>
-        <label className="filter-select"><SlidersHorizontal size={14}/><select aria-label="Lọc loại hoạt động" value={kind} onChange={e => { setKind(e.target.value); setPage(0) }}><option value="all">Công việc và thói quen</option><option value="task">Công việc</option><option value="habit">Thói quen</option></select><ChevronDown size={13}/></label>
-        <label className="filter-select"><select aria-label="Khoảng thời gian" value={range} onChange={e => setRange(e.target.value)}><option value="1">24 giờ qua</option><option value="7">7 ngày qua</option><option value="30">30 ngày qua</option><option value="all">Toàn bộ</option></select><ChevronDown size={13}/></label>
+        <label className="table-search"><Search size={15}/><input aria-label="Tìm người dùng hoặc thao tác" placeholder="Tìm tên, email hoặc nội dung thao tác..." value={search} onChange={e => { setSearch(e.target.value); setPage(0) }}/></label>
+        <label className="filter-select"><SlidersHorizontal size={14}/><select aria-label="Lọc thao tác" value={action} onChange={e => { setAction(e.target.value); setPage(0) }}><option value="ALL">Tất cả thao tác</option><option value="USER_CREATED">Tạo tài khoản</option><option value="USER_UPDATED">Chỉnh sửa tài khoản</option><option value="USER_LOCKED">Khóa tài khoản</option><option value="USER_UNLOCKED">Mở khóa tài khoản</option><option value="USER_DELETED">Xóa tài khoản</option></select><ChevronDown size={13}/></label>
       </div>
-      {error && <div className="subpage-notice notice-warning" role="status"><AlertCircle size={17}/><div><strong>Chưa tải được thống kê hoạt động</strong><span>{error}</span></div></div>}
-      {loading ? <div className="empty-state"><Activity size={20}/><strong>Đang tải lịch sử...</strong></div> : !error && rows.length === 0 ? <div className="empty-state"><Search size={20}/><strong>Chưa có bản ghi lịch sử</strong><span>Chưa có lịch sử công việc hoặc thói quen được đồng bộ.</span></div> : null}
-      {rows.length > 0 && <div className="table-scroll"><table className="activity-table"><thead><tr>{['Ngày','Loại','Số bản ghi'].map(x => <th key={x}>{x.toLocaleUpperCase('vi')}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={`${row.date}-${row.type}`}><td>{new Date(`${row.date}T00:00:00`).toLocaleDateString('vi-VN')}</td><td>{row.type === 'task' ? 'Công việc' : 'Thói quen'}</td><td>{Number(row.count).toLocaleString('vi-VN')}</td></tr>)}</tbody></table></div>}
+      {error && <div className="subpage-notice notice-warning" role="status"><AlertCircle size={17}/><div><strong>Chưa tải được nhật ký quản trị</strong><span>{error}</span></div></div>}
+      {loading ? <div className="empty-state"><Activity size={20}/><strong>Đang tải nhật ký...</strong></div> : !error && rows.length === 0 ? <div className="empty-state"><Search size={20}/><strong>Chưa có thao tác quản trị</strong><span>Các thao tác tạo, sửa, khóa, mở khóa và xóa người dùng sẽ được ghi lại từ bây giờ.</span></div> : null}
+      {rows.length > 0 && <div className="table-scroll"><table className="activity-table"><thead><tr>{['Thời điểm','Người dùng liên quan','Thao tác'].map(x => <th key={x}>{x.toLocaleUpperCase('vi')}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id}><td>{new Date(`${row.createdAt}Z`).toLocaleString('vi-VN')}</td><td><strong>{row.targetName}</strong><br/><small>{row.targetEmail || `ID ${row.targetUserId}`}</small></td><td>{row.details}</td></tr>)}</tbody></table></div>}
       {data && <div className="table-footer"><span>{data.totalElements ?? rows.length} bản ghi</span><div className="pagination"><button className="page-arrow" disabled={page <= 0} onClick={() => setPage(p => p - 1)} aria-label="Trang trước">‹</button><span>{page + 1}</span><button className="page-arrow" disabled={(page + 1) * 10 >= (data.totalElements || 0)} onClick={() => setPage(p => p + 1)} aria-label="Trang sau">›</button></div></div>}
     </section>
   </>

@@ -17,8 +17,12 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import vn.edu.taskmanager.data.Task;
 import vn.edu.taskmanager.data.TaskListWithTasks;
+import vn.edu.taskmanager.auth.AccountSession;
+import vn.edu.taskmanager.sync.WorkspaceSync;
 
 public class MainActivity extends AppCompatActivity implements TaskAdapter.Listener {
+    private static final long REMINDER_REFRESH_INTERVAL_MS = 5_000;
+
     private TaskViewModel model;
     private TaskAdapter adapter;
     private TaskAdapter overdueAdapter, unscheduledAdapter;
@@ -38,11 +42,24 @@ public class MainActivity extends AppCompatActivity implements TaskAdapter.Liste
             String status = preferences.getString("status", "");
             if (workspace != null) workspace.refreshSyncStatus();
             if (workspace != null && status.startsWith("Đã đồng bộ")) workspace.refresh();
-            if (status.startsWith("Chưa lưu") || status.startsWith("Chưa đồng bộ"))
+            if (status.startsWith("Chưa lưu") || status.startsWith("Chưa đồng bộ") || status.contains("trùng giờ"))
                 Toast.makeText(this, status, Toast.LENGTH_LONG).show();
         });
     };
     private final android.os.Handler dayHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private LocalStore observedLocalStore;
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener reminderListener = (preferences, key) -> {
+        if (LocalStore.REMINDERS_KEY.equals(key) && workspace != null) workspace.refreshVisibleReminders();
+    };
+    private final Runnable reminderRefresh = new Runnable() {
+        @Override public void run() {
+            if (workspace != null && workspace.isShowingReminders()
+                    && AccountSession.isLoggedIn(MainActivity.this) && WorkspaceSync.configured(MainActivity.this)) {
+                WorkspaceSync.refreshReminders(MainActivity.this);
+            }
+            dayHandler.postDelayed(this, REMINDER_REFRESH_INTERVAL_MS);
+        }
+    };
     private final Runnable dayCheck = new Runnable() {
         @Override public void run() { if (workspace != null) workspace.checkDayChange(); dayHandler.postDelayed(this, 30000); }
     };
@@ -54,6 +71,13 @@ public class MainActivity extends AppCompatActivity implements TaskAdapter.Liste
             recreate();
             return;
         }
+        observedLocalStore = new LocalStore(this);
+        observedLocalStore.registerChangeListener(reminderListener);
+        dayHandler.postDelayed(reminderRefresh, REMINDER_REFRESH_INTERVAL_MS);
+        // TC17: quay lại từ Cài đặt → đọc lại quyền; được cấp lại exact alarm thì đặt lại các lịch còn bật.
+        boolean exactNow = vn.edu.taskmanager.reminder.ReminderScheduler.hasExactAlarmPermission(this);
+        if (exactNow && !exactAlarmGranted) vn.edu.taskmanager.reminder.ReminderScheduler.rescheduleAll(this);
+        exactAlarmGranted = exactNow;
         vn.edu.taskmanager.sync.WorkspaceSync.state(this).registerOnSharedPreferenceChangeListener(syncListener);
         if (vn.edu.taskmanager.sync.WorkspaceSync.configured(this)) vn.edu.taskmanager.sync.WorkspaceSync.enqueue(this);
         if (workspace != null) {
@@ -64,7 +88,16 @@ public class MainActivity extends AppCompatActivity implements TaskAdapter.Liste
         }
         dayHandler.removeCallbacks(dayCheck); dayHandler.postDelayed(dayCheck, 30000);
     }
-    @Override protected void onPause() { vn.edu.taskmanager.sync.WorkspaceSync.state(this).unregisterOnSharedPreferenceChangeListener(syncListener); dayHandler.removeCallbacks(dayCheck); super.onPause(); }
+    @Override protected void onPause() {
+        vn.edu.taskmanager.sync.WorkspaceSync.state(this).unregisterOnSharedPreferenceChangeListener(syncListener);
+        if (observedLocalStore != null) {
+            observedLocalStore.unregisterChangeListener(reminderListener);
+            observedLocalStore = null;
+        }
+        dayHandler.removeCallbacks(reminderRefresh);
+        dayHandler.removeCallbacks(dayCheck);
+        super.onPause();
+    }
 
     @Override
     protected void onNewIntent(android.content.Intent intent) {
@@ -76,8 +109,111 @@ public class MainActivity extends AppCompatActivity implements TaskAdapter.Liste
     }
 
 
+    // =========================================================================
+    // TC17 — Xin quyền thông báo khi người dùng chủ động bật nhắc việc
+    // Dùng chung cho form lời nhắc, công tắc, banner, form sự kiện có nhắc và thói quen có nhắc.
+    // =========================================================================
+    private static final String NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS";
+    private boolean exactAlarmGranted = true;
+    private boolean exactPromptShown;
+    private long permissionRequestedAt;
+    private final androidx.activity.result.ActivityResultLauncher<String> notificationPermission =
+            registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                    this::onNotificationPermissionResult);
+
+    /** Gọi khi người dùng vừa bật một lời nhắc. Cấu hình lời nhắc đã được lưu trước, độc lập với quyền. */
+    public void requestReminderPermissions() {
+        if (isFinishing()) return;
+        if (vn.edu.taskmanager.reminder.ReminderScheduler.hasNotificationPermission(this)) {
+            promptExactAlarmIfNeeded();
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(NOTIFICATION_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (shouldShowRequestPermissionRationale(NOTIFICATION_PERMISSION)) {
+                // Người dùng đã từ chối một lần: giải thích rồi hỏi lại.
+                new AlertDialog.Builder(this).setTitle("Cho phép thông báo nhắc việc?")
+                        .setMessage("Lời nhắc của bạn đã được lưu. Ứng dụng cần quyền thông báo để báo đúng giờ.")
+                        .setPositiveButton("Tiếp tục", (dialog, which) -> launchNotificationPermission())
+                        .setNegativeButton("Để sau", (dialog, which) -> showPermissionDeniedHint())
+                        .show();
+            } else {
+                // Lần đầu hỏi, hoặc hệ thống đã ngừng hiện hộp thoại (xử lý trong kết quả).
+                launchNotificationPermission();
+            }
+            return;
+        }
+        // Android 12 trở xuống, hoặc đã có quyền nhưng thông báo của app/kênh đang bị tắt.
+        showOpenNotificationSettings("Thông báo của TaskMind đang bị tắt nên lời nhắc sẽ không hiện ra. Mở Cài đặt để bật lại?");
+    }
+
+    private void launchNotificationPermission() {
+        permissionRequestedAt = android.os.SystemClock.elapsedRealtime();
+        notificationPermission.launch(NOTIFICATION_PERMISSION);
+    }
+
+    private void onNotificationPermissionResult(boolean granted) {
+        if (workspace != null) workspace.refresh();
+        if (granted) {
+            Toast.makeText(this, "Đã bật thông báo nhắc việc.", Toast.LENGTH_SHORT).show();
+            promptExactAlarmIfNeeded();
+            return;
+        }
+        long elapsed = android.os.SystemClock.elapsedRealtime() - permissionRequestedAt;
+        if (!shouldShowRequestPermissionRationale(NOTIFICATION_PERMISSION) && elapsed < 600) {
+            // Kết quả trả về ngay mà không hiện hộp thoại: hệ thống đã ngừng hỏi (từ chối nhiều lần).
+            showOpenNotificationSettings("Android không hiện lại hộp thoại xin quyền. Bật “Thông báo” cho TaskMind trong Cài đặt để nhận nhắc việc?");
+        } else {
+            showPermissionDeniedHint();
+        }
+    }
+
+    private void showPermissionDeniedHint() {
+        Toast.makeText(this, "Lời nhắc vẫn được lưu nhưng sẽ không hiện thông báo cho tới khi bạn cấp quyền.",
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void showOpenNotificationSettings(String message) {
+        new AlertDialog.Builder(this).setTitle("Cần quyền thông báo").setMessage(message)
+                .setPositiveButton("Mở Cài đặt", (dialog, which) -> openNotificationSettings())
+                .setNegativeButton("Để sau", null).show();
+    }
+
+    private void openNotificationSettings() {
+        android.content.Intent intent;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            intent = new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+        } else {
+            intent = new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.fromParts("package", getPackageName(), null));
+        }
+        startActivity(intent);
+    }
+
+    /** Android 12+: thiếu quyền exact alarm thì vẫn nhắc (có thể trễ); đề nghị mở quyền một lần mỗi phiên. */
+    private void promptExactAlarmIfNeeded() {
+        if (exactPromptShown || vn.edu.taskmanager.reminder.ReminderScheduler.hasExactAlarmPermission(this)) return;
+        exactPromptShown = true;
+        new AlertDialog.Builder(this).setTitle("Nhắc việc có thể trễ")
+                .setMessage("Thiết bị chưa cho phép báo thức chính xác nên lời nhắc có thể đến trễ vài phút. Mở quyền “Báo thức và lời nhắc”?")
+                .setPositiveButton("Mở quyền", (dialog, which) -> openExactAlarmSettings())
+                .setNegativeButton("Để sau", null).show();
+    }
+
+    public void openExactAlarmSettings() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return;
+        startActivity(new android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                android.net.Uri.fromParts("package", getPackageName(), null)));
+    }
+
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        exactAlarmGranted = vn.edu.taskmanager.reminder.ReminderScheduler.hasExactAlarmPermission(this);
+        // TC18: một số máy/giả lập (LDPlayer, ROM chặn "tự khởi động") không giao BOOT_COMPLETED cho app,
+        // nên lời nhắc đang bật mất chuông sau khi khởi động lại. Đặt lại khi mở app; lời nhắc đang tắt
+        // hoặc nhắc một lần đã qua chỉ bị hủy, không đổi trạng thái công tắc.
+        if (state == null) vn.edu.taskmanager.reminder.ReminderScheduler.rescheduleAll(this);
         accountStorageNamespace = vn.edu.taskmanager.auth.Session.storage(this, "personal_tasks.db");
         WorkspaceController.applyTheme(this);
         setContentView(R.layout.activity_main);
@@ -88,6 +224,12 @@ public class MainActivity extends AppCompatActivity implements TaskAdapter.Liste
         list.setLayoutManager(new LinearLayoutManager(this));
         list.setAdapter(new androidx.recyclerview.widget.ConcatAdapter(adapter, overdueHeader, overdueAdapter,
                 unscheduledHeader, unscheduledAdapter));
+        // Công việc mới nằm đầu danh sách: cuộn lên để người dùng thấy ngay, không bị che phía trên.
+        adapter.registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
+            @Override public void onItemRangeInserted(int positionStart, int itemCount) {
+                if (positionStart == 0) list.scrollToPosition(0);
+            }
+        });
         if (state != null) {
             filter = state.getInt("filter", 0);
             query = state.getString("query", "");

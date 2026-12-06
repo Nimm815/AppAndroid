@@ -14,18 +14,14 @@ class NativeIdentityTest {
   request.addHeader("Authorization","Bearer user-1");
   assertEquals(401,assertThrows(ResponseStatusException.class,identity::id).getStatusCode().value());
  }
- @Test void localWorkspaceIdentityIsLimitedToLoopbackHabitRequests(){
+ /** Chế độ "local workspace" cho loopback đã bị gỡ (commit a6ee9a9): mọi yêu cầu đều cần token Auth. */
+ @Test void loopbackRequestsWithoutBearerAreStillRejected(){
   var request=new MockHttpServletRequest();request.setRequestURI("/api/habits");
   request.setRemoteAddr("127.0.0.1");
   RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
   var identity=new NativeIdentity("http://127.0.0.1:1");
-  org.springframework.test.util.ReflectionTestUtils.setField(identity,"localWorkspace",true);
-  org.springframework.test.util.ReflectionTestUtils.setField(identity,"bindAddress","127.0.0.1");
-  org.springframework.test.util.ReflectionTestUtils.setField(identity,"localUserId",1);
-  assertEquals(1,identity.id());
-  request.setRemoteAddr("192.168.1.10");
   assertEquals(401,assertThrows(ResponseStatusException.class,identity::id).getStatusCode().value());
-  request.setRemoteAddr("127.0.0.1");request.setRequestURI("/api/tasks");
+  request.setRequestURI("/api/calendar-events");
   assertEquals(401,assertThrows(ResponseStatusException.class,identity::id).getStatusCode().value());
  }
  @Test void resolvesActualAccountAndCachesOnlyWithinRequest()throws Exception{

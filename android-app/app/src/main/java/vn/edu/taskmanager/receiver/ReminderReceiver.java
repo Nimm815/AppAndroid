@@ -37,19 +37,23 @@ public class ReminderReceiver extends BroadcastReceiver {
         LocalStore store = new LocalStore(context);
         Reminder reminder = store.findReminder(reminderId);
 
+        // TC16: bỏ qua tín hiệu chuông cũ của lời nhắc đã tắt hoặc đã bị xóa.
+        if (reminder == null || !reminder.isEnabled) {
+            if (reminder != null) ReminderScheduler.cancel(context, reminder);
+            return;
+        }
+
         String displayTitle = title != null && !title.isEmpty() ? title : "Nhắc nhở";
         String displayContent = targetName != null && !targetName.isEmpty() ? targetName : "Đã đến giờ thực hiện kế hoạch của bạn.";
 
         showNotification(context, reminderId, displayTitle, displayContent);
 
-        // Cập nhật lượt tiếp theo cho lời nhắc
-        if (reminder != null) {
-            if (Reminder.REPEAT_ONCE.equals(reminder.repeatType)) {
-                reminder.nextTriggerMillis = 0;
-                store.saveReminder(reminder);
-            } else {
-                ReminderScheduler.schedule(context, reminder);
-            }
+        // Cập nhật lượt tiếp theo cho lời nhắc (chỉ là trạng thái chuông, không phải thay đổi cần đồng bộ)
+        if (Reminder.REPEAT_ONCE.equals(reminder.repeatType)) {
+            reminder.nextTriggerMillis = 0;
+            store.saveReminderFromSync(reminder);
+        } else {
+            ReminderScheduler.saveAndScheduleFromSync(context, reminder);
         }
     }
 
