@@ -18,14 +18,26 @@ public final class CloudRepository {
     public final HabitApi habits;
     private final Set<Call<?>> calls = new HashSet<>();
     private boolean closed;
-    private final android.content.Context context;
+    private final Account account;
     public interface Result<T> { void success(T value); void error(String message); }
+    /** Phiên đăng nhập mà repository cần; tách khỏi Context để kiểm thử JVM được. */
+    interface Account { String token(); boolean loggedIn(); boolean authenticationRequired(); }
     public CloudRepository(String taskUrl,String habitUrl,android.content.Context context) {
-        this.context=context.getApplicationContext();
+        this(taskUrl,habitUrl,sessionOf(context.getApplicationContext()));
+    }
+    private static Account sessionOf(android.content.Context app) {
+        return new Account() {
+            public String token() { return vn.edu.taskmanager.auth.Session.token(app); }
+            public boolean loggedIn() { return vn.edu.taskmanager.auth.AccountSession.isLoggedIn(app); }
+            public boolean authenticationRequired() { return vn.edu.taskmanager.auth.AccountSession.authenticationRequired(app); }
+        };
+    }
+    CloudRepository(String taskUrl,String habitUrl,Account account) {
+        this.account=account;
         OkHttpClient client = new OkHttpClient.Builder().connectTimeout(10,TimeUnit.SECONDS)
                 .readTimeout(20,TimeUnit.SECONDS).writeTimeout(20,TimeUnit.SECONDS).retryOnConnectionFailure(false)
                 .addInterceptor(chain -> {
-                    String token = vn.edu.taskmanager.auth.Session.token(this.context);
+                    String token = account.token();
                     okhttp3.Request.Builder request = chain.request().newBuilder();
                     if (token != null && !token.isEmpty()) request.header("Authorization", "Bearer " + token);
                     return chain.proceed(request.build());
@@ -39,8 +51,8 @@ public final class CloudRepository {
     }
     public <T> void request(Call<T> call,Result<T> result) {
         if(closed)return;
-        if (!vn.edu.taskmanager.auth.AccountSession.isLoggedIn(context)) {
-            result.error(vn.edu.taskmanager.auth.AccountSession.authenticationRequired(context)
+        if (!account.loggedIn()) {
+            result.error(account.authenticationRequired()
                     ? "Đăng nhập lại để đồng bộ dữ liệu với tài khoản của bạn."
                     : "Đăng nhập để dùng dữ liệu được lưu trên máy chủ.");
             return;

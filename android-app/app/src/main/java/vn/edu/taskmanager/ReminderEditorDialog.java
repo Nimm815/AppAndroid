@@ -229,20 +229,37 @@ public class ReminderEditorDialog extends DialogFragment {
                 return;
             }
 
-            // Kiểm tra trùng lặp cấu hình theo quy tắc UC11
+            // Kiểm tra trùng lặp cấu hình theo quy tắc UC11: cảnh báo rồi để người dùng xác nhận có lưu hay không.
             int habitPos = spinnerHabit.getSelectedItemPosition();
             String targetId = habitPos > 0 ? habitIds.get(habitPos) : "";
+            Reminder duplicate = null;
             for (Reminder existing : store.reminders()) {
                 if (old != null && existing.id.equals(old.id)) continue;
-                if (existing.isEnabled && existing.time.equals(selectedTime) && existing.repeatType.equals(repeatType)) {
-                    if ((!targetId.isEmpty() && targetId.equals(existing.targetId)) ||
-                        (targetId.isEmpty() && title.equalsIgnoreCase(existing.title.trim()))) {
-                        Toast.makeText(requireContext(), "Đã có lời nhắc trùng cấu hình này", Toast.LENGTH_SHORT).show();
-                        break;
-                    }
+                if (vn.edu.taskmanager.reminder.ReminderRules.sameConfiguration(existing, title, targetId,
+                        selectedTime, repeatType, selectedDate, selectedDays)) {
+                    duplicate = existing;
+                    break;
                 }
             }
+            if (duplicate != null) {
+                new AlertDialog.Builder(requireContext())
+                        .setTitle("Lời nhắc trùng cấu hình")
+                        .setMessage("Đã có lời nhắc “" + duplicate.title + "” lúc " + duplicate.time + " · "
+                                + duplicate.getRepeatDescription() + (duplicate.isEnabled ? "" : " (đang tắt)")
+                                + ". Bạn vẫn muốn lưu thêm lời nhắc này?")
+                        .setPositiveButton("Vẫn lưu", (confirm, which) -> saveReminder(store, old, title, habitPos))
+                        .setNegativeButton("Không lưu", null)
+                        .show();
+                return;
+            }
+            saveReminder(store, old, title, habitPos);
+        }));
 
+        return dialog;
+    }
+
+    private void saveReminder(LocalStore store, Reminder old, String title, int habitPos) {
+        {
             Reminder reminder = old != null ? old : new Reminder();
             reminder.title = title;
             reminder.time = selectedTime;
@@ -266,30 +283,17 @@ public class ReminderEditorDialog extends DialogFragment {
                 reminder.daysOfWeek = new ArrayList<>(selectedDays);
             }
 
-            // Lên lịch hoặc hủy
+            // Lưu cấu hình (kể cả khi tắt) rồi đặt hoặc hủy chuông
             ReminderScheduler.schedule(requireContext(), reminder);
 
-            // Kiểm tra quyền thông báo nếu đang bật
-            if (reminder.isEnabled && !ReminderScheduler.hasNotificationPermission(requireContext())) {
-                new AlertDialog.Builder(requireContext())
-                        .setTitle("Cần cấp quyền thông báo")
-                        .setMessage("Ứng dụng cần quyền thông báo để hiển thị chuông nhắc nhở đúng giờ.\nBạn có muốn mở Cài đặt để bật quyền thông báo không?")
-                        .setPositiveButton("Cài đặt", (dialogInterface, which) -> {
-                            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                            intent.setData(Uri.fromParts("package", requireContext().getPackageName(), null));
-                            startActivity(intent);
-                        })
-                        .setNegativeButton("Để sau", null)
-                        .show();
-            }
-
             if (getActivity() instanceof MainActivity) {
-                ((MainActivity) getActivity()).refreshWorkspace();
+                MainActivity main = (MainActivity) getActivity();
+                main.refreshWorkspace();
+                // TC17: xin quyền thông báo khi người dùng chủ động bật nhắc; cấu hình đã được lưu độc lập.
+                if (reminder.isEnabled) main.requestReminderPermissions();
             }
             dismiss();
-        }));
-
-        return dialog;
+        }
     }
 
     private void updateRepeatViews() {

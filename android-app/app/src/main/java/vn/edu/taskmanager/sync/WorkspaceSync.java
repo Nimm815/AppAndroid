@@ -8,6 +8,9 @@ import java.util.concurrent.TimeUnit;
 
 /** A durable pending revision; Room/preferences remain the cache for the original UI. */
 public final class WorkspaceSync {
+    private static final String WORK_NAME = "native-workspace";
+    static final String REMINDERS_ONLY = "reminders_only";
+
     public static SharedPreferences state(Context context){
         int user = vn.edu.taskmanager.auth.AccountSession.userId(context);
         if (user <= 0) user = context.getSharedPreferences("taskmind_account_session", Context.MODE_PRIVATE)
@@ -26,10 +29,29 @@ public final class WorkspaceSync {
         enqueue(context);
     }
     public static void enqueue(Context context){
-        OneTimeWorkRequest work=new OneTimeWorkRequest.Builder(WorkspaceSyncWorker.class)
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE,
+                workRequest().build());
+    }
+
+    public static void refreshReminders(Context context) {
+        OneTimeWorkRequest work = workRequest()
+                .setInputData(new Data.Builder().putBoolean(REMINDERS_ONLY, true).build())
+                .build();
+        WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, work);
+    }
+
+    private static OneTimeWorkRequest.Builder workRequest() {
+        return new OneTimeWorkRequest.Builder(WorkspaceSyncWorker.class)
                 .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS).build();
-        WorkManager.getInstance(context).enqueueUniqueWork("native-workspace",ExistingWorkPolicy.REPLACE,work);
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL,10,TimeUnit.SECONDS);
+    }
+    /** Sự kiện cục bộ bị API từ chối vì trùng giờ hoặc dữ liệu sai: id cục bộ → lý do (TC15). */
+    public static java.util.Map<String,String> eventConflicts(Context context){
+        try{
+            java.lang.reflect.Type type=new com.google.gson.reflect.TypeToken<java.util.Map<String,String>>(){}.getType();
+            java.util.Map<String,String> value=new com.google.gson.Gson().fromJson(state(context).getString("event_conflicts","{}"),type);
+            return value==null?new java.util.HashMap<>():value;
+        }catch(RuntimeException error){return new java.util.HashMap<>();}
     }
     public static boolean configured(Context context){return !vn.edu.taskmanager.BuildConfig.TASK_URL.isEmpty()
             && !vn.edu.taskmanager.BuildConfig.HABIT_URL.isEmpty();}

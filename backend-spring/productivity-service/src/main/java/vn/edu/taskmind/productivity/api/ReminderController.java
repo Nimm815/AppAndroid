@@ -15,6 +15,7 @@ import vn.edu.taskmind.productivity.repository.ReminderRepository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import org.springframework.transaction.annotation.Transactional;
 
 @RestController
 @Profile("dev")
@@ -38,24 +39,43 @@ public class ReminderController {
                         @NotNull LocalDateTime remindAt, @Size(max=100) String repeatRule,
                         Boolean enabled) { }
 
+    /**
+     * Dữ liệu trả cho client. Không trả entity trực tiếp vì quan hệ lazy Reminder.event
+     * không tải được sau khi đóng phiên (open-in-view=false) và gây lỗi 500 khi tạo JSON.
+     * Giữ nguyên tên trường cũ, trong đó trạng thái là "isEnabled".
+     */
+    public record View(Integer reminderId, Integer userId, Integer taskId, Integer eventId, String title,
+                       LocalDateTime remindAt, Boolean isEnabled, String repeatRule,
+                       LocalDateTime createdAt, LocalDateTime updatedAt) {
+        static View of(Reminder r) {
+            return new View(r.getReminderId(), r.getUserId(), r.getTaskId(), r.getEventId(), r.getTitle(),
+                    r.getRemindAt(), r.getIsEnabled(), r.getRepeatRule(), r.getCreatedAt(), r.getUpdatedAt());
+        }
+    }
+
     @GetMapping
-    public List<Reminder> all() {
+    @Transactional(readOnly = true)
+    public List<View> all() {
         return reminders.findByUserId(user.id()).stream()
-                .sorted(java.util.Comparator.comparing(Reminder::getRemindAt)).toList();
+                .sorted(java.util.Comparator.comparing(Reminder::getRemindAt)).map(View::of).toList();
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Reminder create(@Valid @RequestBody Input body) { return save(null, body); }
+    @Transactional
+    public View create(@Valid @RequestBody Input body) { return View.of(save(null, body)); }
 
     @PutMapping("/{id}")
-    public Reminder update(@PathVariable int id, @Valid @RequestBody Input body) { return save(id, body); }
+    @Transactional
+    public View update(@PathVariable int id, @Valid @RequestBody Input body) { return View.of(save(id, body)); }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void delete(@PathVariable int id) { reminders.delete(owned(id)); }
 
     private Reminder save(Integer id, Input body) {
+        Reminder reminder = id == null ? new Reminder() : owned(id);
         if ((body.taskId() == null) == (body.eventId() == null))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nhắc việc phải gắn với đúng một công việc hoặc sự kiện");
         if (body.eventId() != null && events.findById(body.eventId())
@@ -74,14 +94,15 @@ public class ReminderController {
                 throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Task Service chưa phản hồi");
             }
         }
-        Reminder reminder = id == null ? new Reminder() : owned(id);
         if (id == null) reminder.setUserId(user.id());
         reminder.setTitle(body.title().trim());
         reminder.setTaskId(body.taskId());
         reminder.setEventId(body.eventId());
         reminder.setRemindAt(body.remindAt());
         reminder.setRepeatRule(body.repeatRule());
-        reminder.setIsEnabled(body.enabled() == null || body.enabled());
+        // POST thiếu "enabled" thì bật; PUT thiếu "enabled" thì giữ trạng thái cũ.
+        if (body.enabled() != null) reminder.setIsEnabled(body.enabled());
+        else if (id == null) reminder.setIsEnabled(true);
         return reminders.saveAndFlush(reminder);
     }
 

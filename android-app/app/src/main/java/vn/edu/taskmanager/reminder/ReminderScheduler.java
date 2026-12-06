@@ -45,27 +45,32 @@ public class ReminderScheduler {
      * Lên lịch báo thức cho một Reminder.
      */
     public static void schedule(Context context, Reminder reminder) {
-        schedule(context, reminder, true);
+        schedule(context, reminder, PERSIST_AND_SYNC);
     }
 
     /** Rebuild the OS alarm from an imported workspace without marking that import as a user edit. */
     public static void scheduleFromSync(Context context, Reminder reminder) {
-        schedule(context, reminder, false);
+        schedule(context, reminder, NO_PERSIST);
     }
 
-    private static void schedule(Context context, Reminder reminder, boolean persist) {
-        if (!reminder.isEnabled) {
-            cancel(context, reminder);
-            return;
-        }
+    /** Lưu cấu hình nhận từ máy chủ (không đánh dấu thay đổi cần gửi lại) rồi đặt/hủy chuông. */
+    public static void saveAndScheduleFromSync(Context context, Reminder reminder) {
+        schedule(context, reminder, PERSIST_SILENTLY);
+    }
 
+    private static final int NO_PERSIST = 0, PERSIST_AND_SYNC = 1, PERSIST_SILENTLY = 2;
+
+    private static void schedule(Context context, Reminder reminder, int persist) {
         long now = System.currentTimeMillis();
-        long nextTrigger = reminder.calculateNextTrigger(now);
+        long nextTrigger = reminder.isEnabled ? reminder.calculateNextTrigger(now) : 0;
         reminder.nextTriggerMillis = nextTrigger;
 
-        if (persist) new LocalStore(context).saveReminder(reminder);
+        // TC16: lưu cấu hình TRƯỚC khi đặt/hủy chuông, kể cả khi tắt; trước đây nhánh tắt thoát sớm
+        // nên công tắc tự bật lại sau khi mở app.
+        if (persist == PERSIST_AND_SYNC) new LocalStore(context).saveReminder(reminder);
+        else if (persist == PERSIST_SILENTLY) new LocalStore(context).saveReminderFromSync(reminder);
 
-        if (nextTrigger <= now) {
+        if (!reminder.isEnabled || nextTrigger <= now) {
             cancel(context, reminder);
             return;
         }
@@ -117,13 +122,9 @@ public class ReminderScheduler {
     public static void rescheduleAll(Context context) {
         LocalStore store = new LocalStore(context);
         List<Reminder> list = store.reminders();
-        long now = System.currentTimeMillis();
         for (Reminder r : list) {
-            if (r.isEnabled) {
-                schedule(context, r);
-            } else {
-                cancel(context, r);
-            }
+            // Chỉ tính lại lượt kế tiếp; không coi đây là thay đổi của người dùng cần đồng bộ.
+            schedule(context, r, PERSIST_SILENTLY);
         }
     }
 

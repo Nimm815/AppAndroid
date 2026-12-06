@@ -85,7 +85,7 @@ public class TaskListDatabaseTest {
         old.execSQL("INSERT INTO task_list_members VALUES ('a', 27), ('b', 27), ('c', 27)");
         old.setVersion(5); old.close();
         TaskDatabase db = Room.databaseBuilder(context, TaskDatabase.class, name)
-                .addMigrations(TaskDatabase.MIGRATION_5_6).build();
+                .addMigrations(TaskDatabase.MIGRATION_5_6, TaskDatabase.MIGRATION_6_7).build();
         try {
             assertEquals(3, db.taskListDao().allLists().size());
             for (TaskListWithTasks row : db.taskListDao().allLists())
@@ -108,7 +108,8 @@ public class TaskListDatabaseTest {
         old.execSQL("INSERT INTO tasks VALUES (27, 'Giữ dữ liệu', 0, 50, 'Ghi chú cũ', '2026-10-01', 123, 1)");
         old.setVersion(4); old.close();
         TaskDatabase db = Room.databaseBuilder(context, TaskDatabase.class, name)
-                .addMigrations(TaskDatabase.MIGRATION_4_5, TaskDatabase.MIGRATION_5_6).build();
+                .addMigrations(TaskDatabase.MIGRATION_4_5, TaskDatabase.MIGRATION_5_6,
+                        TaskDatabase.MIGRATION_6_7).build();
         try {
             Task task = db.taskDao().findById(27);
             assertEquals("Giữ dữ liệu", task.title); assertEquals(50, task.progress);

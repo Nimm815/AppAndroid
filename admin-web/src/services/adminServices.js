@@ -17,10 +17,10 @@ async function request(url, options) {
 
 export async function getActivityLogs(filters = {}) {
   const params = new URLSearchParams({
-    search: filters.search || '', kind: filters.kind || 'all',
-    range: filters.range || '30', page: String(filters.page || 0), size: String(filters.size || 10),
+    search: filters.search || '', action: filters.action || 'ALL',
+    page: String(filters.page || 0), size: String(filters.size || 10),
   })
-  return request(`${PRODUCTIVITY_ADMIN_API}/activity?${params}`)
+  return request(`${AUTH_ADMIN_API}/activity?${params}`)
 }
 
 export async function changeAdminPassword() {

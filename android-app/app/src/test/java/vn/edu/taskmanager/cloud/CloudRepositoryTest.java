@@ -10,7 +10,7 @@ import static org.junit.Assert.*;
 public class CloudRepositoryTest {
     private MockWebServer server;
     private CloudRepository repository;
-    @Before public void setUp()throws Exception{server=new MockWebServer();server.start();repository=new CloudRepository(server.url("/").toString(),server.url("/").toString());}
+    @Before public void setUp()throws Exception{server=new MockWebServer();server.start();repository=new CloudRepository(server.url("/").toString(),server.url("/").toString(),new CloudRepository.Account(){public String token(){return "";}public boolean loggedIn(){return true;}public boolean authenticationRequired(){return false;}});}
     @After public void close()throws Exception{repository.close();server.shutdown();}
     @Test public void clearsOptionalFieldsAndDoesNotSendOwner()throws Exception{
         server.enqueue(new MockResponse().setBody("{\"id\":4,\"title\":\"Updated\",\"progress\":0}"));

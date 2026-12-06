@@ -23,7 +23,7 @@ function mapUser(user, taskCounts = {}, activitySummary = {}) {
     color: avatarColors[user.id % avatarColors.length],
     role: user.role === 'ADMIN' ? 'Quản trị viên' : 'Người dùng',
     status: statusNames[user.status] || user.status,
-    joined: user.createdAt ? new Date(user.createdAt).toLocaleDateString('vi-VN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—',
+    joined: user.createdAt ? new Date(`${user.createdAt}Z`).toLocaleDateString('vi-VN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—',
     tasks: taskCounts[user.id] ?? user.taskCount ?? 0,
     last: activitySummary[user.id] ? new Date(activitySummary[user.id]).toLocaleDateString('vi-VN') : 'Chưa ghi nhận',
   }
@@ -57,7 +57,7 @@ export default function App() {
   const [showForm, setShowForm] = useState(false)
   const [editing, setEditing] = useState(null)
   const [toast, setToast] = useState('')
-  const [form, setForm] = useState({ name: '', email: '', role: 'Người dùng' })
+  const [form, setForm] = useState({ name: '', email: '', role: 'Người dùng', password: '' })
 
   const backendStatus = { 'Tất cả trạng thái': 'ALL', 'Hoạt động': 'ACTIVE', 'Bị khóa': 'LOCKED', 'Đã xóa': 'DELETED' }[statusFilter]
   const backendRole = { 'Tất cả vai trò': 'ALL', 'Người dùng': 'USER', 'Quản trị viên': 'ADMIN' }[roleFilter]
@@ -107,22 +107,18 @@ export default function App() {
       notify(`${locked ? 'Đã khóa' : 'Đã mở khóa'} tài khoản ${user.name}`)
     } catch (error) { notify(error.message) }
   }
-  const openCreate = () => { setEditing(null); setForm({ name: '', email: '', role: 'Người dùng' }); setShowForm(true) }
-  const openEdit = (user) => { setEditing(user); setForm({ name: user.name, email: user.email, role: user.role }); setMenuId(null); setShowForm(true) }
+  const openCreate = () => { setEditing(null); setForm({ name: '', email: '', role: 'Người dùng', password: '' }); setShowForm(true) }
+  const openEdit = (user) => { setEditing(user); setForm({ name: user.name, email: user.email, role: user.role, password: '' }); setMenuId(null); setShowForm(true) }
   const saveUser = async (event) => {
     event.preventDefault()
-    if (!editing) {
-      notify('Chưa thể tạo tài khoản: cần thống nhất cách cấp thông tin đăng nhập trước.')
-      return
-    }
     try {
-      await apiRequest(AUTH_ADMIN_API, `/users/${editing.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ fullName: form.name, role: form.role === 'Quản trị viên' ? 'ADMIN' : 'USER' }),
+      await apiRequest(AUTH_ADMIN_API, editing ? `/users/${editing.id}` : '/users', {
+        method: editing ? 'PATCH' : 'POST',
+        body: JSON.stringify({ fullName: form.name, email: form.email, role: form.role === 'Quản trị viên' ? 'ADMIN' : 'USER', ...(form.password ? { password: form.password } : {}) }),
       })
       setShowForm(false)
       refreshData()
-      notify('Đã cập nhật thông tin người dùng')
+      notify(editing ? 'Đã cập nhật thông tin người dùng' : 'Đã tạo người dùng mới')
     } catch (error) { notify(error.message) }
   }
   const softDelete = async (user) => {
@@ -165,7 +161,7 @@ export default function App() {
       <header className="topbar"><div className="breadcrumbs"><button className="mobile-menu"><Menu size={18}/></button><span>Trang chủ</span><ChevronRight size={15}/><strong>{page}</strong></div><div className="topbar-actions"><div className="global-search"><Search size={16}/><input placeholder="Tìm kiếm..." /><kbd>⌘ K</kbd></div><button className="icon-button notification" aria-label="Thông báo" onClick={() => notify('Bạn đã xem hết thông báo')}><Bell size={18}/><i/></button><div className="topbar-divider"/><button className="top-profile" onClick={() => notify('Tài khoản Admin Demo')}><div className="avatar admin-avatar">AD</div><span><strong>Admin Demo</strong><small>Quản trị viên</small></span><ChevronDown size={15}/></button></div></header>
 
       <div className="content">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> THỨ NĂM, 22 THÁNG 10, 2026</div><h1>{({ 'Tổng quan': 'Tổng quan hệ thống', 'Người dùng': 'Quản lý người dùng' })[page] || page}<span className="wave">{page === 'Tổng quan' ? '✦' : ''}</span></h1><p>{{ 'Tổng quan': 'Chào buổi sáng! Đây là tình hình TaskMind hiện tại.', 'Người dùng': 'Tìm kiếm, lọc và quản lý tài khoản trong hệ thống.', 'Hoạt động': 'Theo dõi các thao tác quản trị được backend ghi nhận.', 'Cài đặt': 'Thông tin và tùy chọn dành cho quản trị viên.', 'Trung tâm trợ giúp': 'Hướng dẫn sử dụng các chức năng hiện có.' }[page]}</p></div><div className="heading-buttons">{page === 'Người dùng' ? <button className="button button-primary" onClick={openCreate}><Plus size={17}/> Thêm người dùng</button> : page === 'Tổng quan' ? <button className="button button-light" onClick={() => notify('Xuất báo cáo sẽ được bổ sung sau')}><Download size={16}/> Xuất báo cáo</button> : null}</div></div>
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> {new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).toLocaleUpperCase('vi')}</div><h1>{({ 'Tổng quan': 'Tổng quan hệ thống', 'Người dùng': 'Quản lý người dùng' })[page] || page}<span className="wave">{page === 'Tổng quan' ? '✦' : ''}</span></h1><p>{{ 'Tổng quan': `${new Date().getHours() < 11 ? 'Chào buổi sáng' : new Date().getHours() < 18 ? 'Chào buổi chiều' : 'Chào buổi tối'}! Đây là tình hình TaskMind hiện tại.`, 'Người dùng': 'Tìm kiếm, lọc và quản lý tài khoản trong hệ thống.', 'Hoạt động': 'Theo dõi các thao tác quản trị được backend ghi nhận.', 'Cài đặt': 'Thông tin và tùy chọn dành cho quản trị viên.', 'Trung tâm trợ giúp': 'Hướng dẫn sử dụng các chức năng hiện có.' }[page]}</p></div><div className="heading-buttons">{page === 'Người dùng' ? <button className="button button-primary" onClick={openCreate}><Plus size={17}/> Thêm người dùng</button> : page === 'Tổng quan' ? <button className="button button-light" onClick={() => notify('Xuất báo cáo sẽ được bổ sung sau')}><Download size={16}/> Xuất báo cáo</button> : null}</div></div>
 
         {apiError && <div className="api-error"><strong>Chưa lấy được dữ liệu từ các microservice.</strong> {apiError} <button onClick={refreshData}>Thử kết nối lại</button></div>}
         {page === 'Tổng quan' && <>
@@ -194,7 +190,7 @@ export default function App() {
       </div>
     </main>
 
-    {showForm && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setShowForm(false) }}><form className="user-modal" onSubmit={saveUser}><div className="modal-heading"><div><span className="modal-icon"><UserRoundPlus size={19}/></span><h2>{editing ? 'Chỉnh sửa người dùng' : 'Thêm người dùng'}</h2><p>{editing ? 'Cập nhật thông tin hồ sơ trong hệ thống.' : 'Tạo tài khoản cần có quy trình cấp thông tin đăng nhập.'}</p></div><button type="button" className="icon-button" aria-label="Đóng" onClick={() => setShowForm(false)}><X size={19}/></button></div><label>Họ và tên<input required value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="Ví dụ: Nguyễn Minh Anh"/></label><label>Địa chỉ email<input required type="email" disabled={Boolean(editing)} value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} placeholder="name@example.com"/></label><label>Vai trò<select value={form.role} onChange={event => setForm({ ...form, role: event.target.value })}><option>Người dùng</option><option>Quản trị viên</option></select></label><div className="modal-note"><ShieldCheck size={15}/> {editing ? 'Thay đổi sẽ được lưu vào backend Spring Boot.' : 'Chưa tạo tài khoản vì cách cấp mật khẩu/đăng nhập chưa được quyết định.'}</div><div className="modal-actions"><button type="button" className="button button-light" onClick={() => setShowForm(false)}>Hủy</button><button type="submit" className="button button-primary" disabled={!editing}>{editing ? 'Lưu thay đổi' : 'Chưa thể thêm'}</button></div></form></div>}
+    {showForm && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setShowForm(false) }}><form className="user-modal" onSubmit={saveUser}><div className="modal-heading"><div><span className="modal-icon"><UserRoundPlus size={19}/></span><h2>{editing ? 'Chỉnh sửa người dùng' : 'Thêm người dùng'}</h2><p>{editing ? 'Cập nhật hồ sơ hoặc đặt mật khẩu mới.' : 'Tạo tài khoản và đặt mật khẩu đăng nhập.'}</p></div><button type="button" className="icon-button" aria-label="Đóng" onClick={() => setShowForm(false)}><X size={19}/></button></div><label>Họ và tên<input required value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} placeholder="Ví dụ: Nguyễn Minh Anh"/></label><label>Địa chỉ email<input required type="email" value={form.email} onChange={event => setForm({ ...form, email: event.target.value })} placeholder="name@example.com"/></label><label>{editing ? 'Mật khẩu mới (để trống nếu giữ nguyên)' : 'Mật khẩu'}<input type="password" minLength={8} maxLength={128} required={!editing} autoComplete="new-password" value={form.password} onChange={event => setForm({ ...form, password: event.target.value })} placeholder="Tối thiểu 8 ký tự"/></label><label>Vai trò<select value={form.role} onChange={event => setForm({ ...form, role: event.target.value })}><option>Người dùng</option><option>Quản trị viên</option></select></label><div className="modal-note"><ShieldCheck size={15}/> Mật khẩu được băm tại backend; mật khẩu mới sẽ cập nhật ngay khi lưu.</div><div className="modal-actions"><button type="button" className="button button-light" onClick={() => setShowForm(false)}>Hủy</button><button type="submit" className="button button-primary">{editing ? 'Lưu thay đổi' : 'Tạo người dùng'}</button></div></form></div>}
     {toast && <div className="toast"><Check size={16}/>{toast}</div>}
   </div>
 }

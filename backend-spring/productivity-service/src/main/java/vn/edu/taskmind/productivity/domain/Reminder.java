@@ -72,5 +72,7 @@ public class Reminder {
     public void setRepeatRule(String value) { repeatRule = value; }
     public LocalDateTime getCreatedAt() { return createdAt; }
     public LocalDateTime getUpdatedAt() { return updatedAt; }
+    /** Quan hệ lazy chỉ dùng trong giao dịch; không đưa vào JSON (xem ReminderController.View). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
     public CalendarEvent getEvent() { return event; }
 }

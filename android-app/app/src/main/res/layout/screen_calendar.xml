@@ -76,10 +76,18 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <LinearLayout
+        <!-- TC14: cả trang cuộn chung để danh sách sự kiện hiện đủ, không bị nhốt trong khung 1 dòng -->
+        <ScrollView
+            android:id="@+id/calendarScheduleScroll"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:orientation="vertical">
+            android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="88dp">
 
             <!-- Month navigation bar -->
             <LinearLayout
@@ -179,20 +187,14 @@
                 android:textStyle="bold" />
 
             <!-- Danh sách sự kiện trong ngày -->
-            <ScrollView
+            <LinearLayout
+                android:id="@+id/calendarEventsList"
                 android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:clipToPadding="false"
-                android:padding="8dp">
-
-                <LinearLayout
-                    android:id="@+id/calendarEventsList"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical" />
-            </ScrollView>
+                android:layout_height="wrap_content"
+                android:padding="8dp"
+                android:orientation="vertical" />
         </LinearLayout>
+        </ScrollView>
 
         <TextView
             android:id="@+id/addEvent"

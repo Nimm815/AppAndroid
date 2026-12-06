@@ -14,6 +14,8 @@ import java.util.UUID;
 
 /** Dữ liệu bổ sung cho bản giao diện cục bộ. Công việc vẫn nằm trong Room. */
 public class LocalStore {
+    public static final String REMINDERS_KEY = "reminders";
+
     public static class Entry {
         public String id, type, title, body, date, time, created, remoteJournalId = "";
         public String label = "";
@@ -36,6 +38,13 @@ public class LocalStore {
     public LocalStore(Context context) {
         application = context.getApplicationContext();
         preferences = context.getSharedPreferences(vn.edu.taskmanager.auth.Session.storage(context,"personal_workspace"), Context.MODE_PRIVATE);
+    }
+    public void registerChangeListener(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        preferences.registerOnSharedPreferenceChangeListener(listener);
+    }
+
+    public void unregisterChangeListener(SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        preferences.unregisterOnSharedPreferenceChangeListener(listener);
     }
     public static String today() { return day(new Date()); }
     public static String day(Date date) {
@@ -194,7 +203,7 @@ public class LocalStore {
     public List<Reminder> reminders() {
         List<Reminder> result = new ArrayList<>();
         try {
-            JSONArray array = new JSONArray(preferences.getString("reminders", "[]"));
+            JSONArray array = new JSONArray(preferences.getString(REMINDERS_KEY, "[]"));
             for (int i = 0; i < array.length(); i++) {
                 result.add(Reminder.fromJson(array.getJSONObject(i)));
             }
@@ -283,8 +292,8 @@ public class LocalStore {
             array.put(r.toJson());
         }
         String value = array.toString();
-        if (!value.equals(preferences.getString("reminders", "[]"))) {
-            preferences.edit().putString("reminders", value).apply();
+        if (!value.equals(preferences.getString(REMINDERS_KEY, "[]"))) {
+            preferences.edit().putString(REMINDERS_KEY, value).apply();
             if (notifySync) vn.edu.taskmanager.sync.WorkspaceSync.changed(application);
         }
     }
