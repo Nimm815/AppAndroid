@@ -1,4 +1,4 @@
-package vn.edu.taskmind.productivity.api;
+﻿package vn.edu.taskmind.productivity.api;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -15,6 +15,7 @@ import vn.edu.taskmind.productivity.repository.ReminderRepository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import org.springframework.transaction.annotation.Transactional;
 
 @RestController
 @Profile("dev")
@@ -39,6 +40,7 @@ public class ReminderController {
                         Boolean enabled) { }
 
     @GetMapping
+    @Transactional(readOnly = true)
     public List<Reminder> all() {
         return reminders.findByUserId(user.id()).stream()
                 .sorted(java.util.Comparator.comparing(Reminder::getRemindAt)).toList();
@@ -49,6 +51,7 @@ public class ReminderController {
     public Reminder create(@Valid @RequestBody Input body) { return save(null, body); }
 
     @PutMapping("/{id}")
+    @Transactional
     public Reminder update(@PathVariable int id, @Valid @RequestBody Input body) { return save(id, body); }
 
     @DeleteMapping("/{id}")

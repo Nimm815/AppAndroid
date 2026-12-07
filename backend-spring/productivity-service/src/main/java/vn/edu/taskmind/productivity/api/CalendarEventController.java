@@ -1,4 +1,4 @@
-package vn.edu.taskmind.productivity.api;
+﻿package vn.edu.taskmind.productivity.api;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -63,6 +63,13 @@ public class CalendarEventController {
     private CalendarEvent save(Integer id, Input body) {
         if (!body.endTime().isAfter(body.startTime()))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thời điểm kết thúc phải sau thời điểm bắt đầu");
+        boolean overlaps = id == null
+                ? events.existsByUserIdAndStartTimeLessThanAndEndTimeGreaterThan(
+                        user.id(), body.endTime(), body.startTime())
+                : events.existsByUserIdAndEventIdNotAndStartTimeLessThanAndEndTimeGreaterThan(
+                        user.id(), id, body.endTime(), body.startTime());
+        if (overlaps && id == null)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Sự kiện bị trùng với một sự kiện khác trong lịch.");
         CalendarEvent event = id == null ? new CalendarEvent() : owned(id);
         if (id == null) event.setUserId(user.id());
         event.setTitle(body.title().trim());
