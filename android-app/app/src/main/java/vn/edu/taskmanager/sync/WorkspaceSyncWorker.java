@@ -219,7 +219,8 @@ public final class WorkspaceSyncWorker extends Worker {
                 setEntryDateTime(local,value.startTime);
                 boolean allDay=Boolean.TRUE.equals(value.allDay);
                 local.progress=allDay?1:0;
-                local.label=allDay?"all_day":"end:"+timeOf(value.endTime);
+                local.label=allDay?"all_day":"end:"+timeOf(value.endTime)
+                        +(endsNextDay(value)?vn.edu.taskmanager.calendar.EventTimeRules.NEXT_DAY:"");
                 store.saveFromSync(local);entries.add(local);
                 sent.put(local.id,gson.toJson(eventBody(local)));
             }
@@ -386,11 +387,18 @@ public final class WorkspaceSyncWorker extends Worker {
             // Chuẩn hóa như form/màn hình Lịch: dữ liệu cũ thiếu giờ kết thúc = bắt đầu + 30 phút, tối đa 24:00.
             int from=vn.edu.taskmanager.calendar.EventTimeRules.start(e),to=vn.edu.taskmanager.calendar.EventTimeRules.end(e);
             start=e.date+"T"+vn.edu.taskmanager.calendar.EventTimeRules.text(from)+":00";
-            end=to>=vn.edu.taskmanager.calendar.EventTimeRules.DAY_MINUTES?addDays(e.date,1)+"T00:00:00"
+            // Kết thúc ≥ 24:00 (gồm sự kiện qua nửa đêm như 23:30 → 06:00) thuộc ngày hôm sau.
+            int day=vn.edu.taskmanager.calendar.EventTimeRules.DAY_MINUTES;
+            end=to>=day?addDays(e.date,1)+"T"+vn.edu.taskmanager.calendar.EventTimeRules.text(to-day)+":00"
                     :e.date+"T"+vn.edu.taskmanager.calendar.EventTimeRules.text(to)+":00";
         }
         Map<String,Object> body=new LinkedHashMap<>();body.put("title",e.title);body.put("description",e.body);
         body.put("startTime",start);body.put("endTime",end);body.put("allDay",allDay);return body;
+    }
+    /** Sự kiện server kết thúc ở ngày khác ngày bắt đầu (qua nửa đêm). */
+    private boolean endsNextDay(CalendarEvent value){
+        return value.startTime!=null&&value.endTime!=null&&value.startTime.length()>=10&&value.endTime.length()>=10
+                &&!value.startTime.substring(0,10).equals(value.endTime.substring(0,10));
     }
     private String safeTime(String value){return value==null||value.length()<5?"09:00":value.substring(0,5);}
     private String timeOf(String value){return value!=null&&value.length()>=16?value.substring(11,16):"09:30";}

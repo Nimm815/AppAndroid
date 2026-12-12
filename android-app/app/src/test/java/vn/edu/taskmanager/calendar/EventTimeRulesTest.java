@@ -57,6 +57,28 @@ public class EventTimeRulesTest {
         assertNull(EventTimeRules.findConflict(day, "2026-12-08", 0, EventTimeRules.DAY_MINUTES, null));
     }
 
+    @Test public void overnightEventEndsNextDay() {
+        assertTrue(EventTimeRules.isOvernight("23:30", "06:00"));
+        assertFalse(EventTimeRules.isOvernight("09:00", "10:00"));
+        assertEquals("end:06:00+1", EventTimeRules.endLabel("23:30", "06:00"));
+        assertEquals("end:10:00", EventTimeRules.endLabel("09:00", "10:00"));
+        LocalStore.Entry sleep = event("sleep", "2026-12-07", "23:30", "06:00+1");
+        assertEquals(EventTimeRules.DAY_MINUTES + 6 * 60, EventTimeRules.end(sleep));
+        assertEquals("23:30–06:00 hôm sau", EventTimeRules.range(sleep));
+    }
+
+    @Test public void overnightEventConflictsWithNextMorningOnly() {
+        LocalStore.Entry sleep = event("sleep", "2026-12-07", "23:30", "06:00+1");
+        List<LocalStore.Entry> list = Arrays.asList(sleep);
+        assertSame("05:00 hôm sau vẫn đang ngủ", sleep, EventTimeRules.findConflict(list, "2026-12-08", 5 * 60, 7 * 60, null));
+        assertNull("06:00 hôm sau nối tiếp được", EventTimeRules.findConflict(list, "2026-12-08", 6 * 60, 7 * 60, null));
+        assertNull(EventTimeRules.findConflict(list, "2026-12-07", 22 * 60, 23 * 60 + 30, null));
+        // Sự kiện mới qua nửa đêm đè lên sự kiện sáng hôm sau.
+        LocalStore.Entry morning = event("gym", "2026-12-08", "05:00", "06:00");
+        assertSame(morning, EventTimeRules.findConflict(Arrays.asList(morning), "2026-12-07",
+                23 * 60, EventTimeRules.DAY_MINUTES + 7 * 60, null));
+    }
+
     @Test public void existingConflictIsReportedForCalendarLabel() {
         LocalStore.Entry c = event("C", "2026-12-07", "09:30", "10:30");
         assertSame(a, EventTimeRules.findConflict(Arrays.asList(a, c), c));

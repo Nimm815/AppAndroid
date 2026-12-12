@@ -1957,8 +1957,10 @@ public class WorkspaceController {
             if (isAllDay) {
                 timeText = "Cả ngày";
             } else {
-                String end = event.label != null && event.label.startsWith("end:") ? event.label.substring(4) : "";
-                timeText = event.time + (!end.isEmpty() ? " – " + end : "");
+                // Dùng chung quy tắc giờ với form: sự kiện qua nửa đêm hiện "23:30 – 06:00 hôm sau".
+                boolean hasEnd = event.label != null && event.label.startsWith("end:");
+                timeText = event.time + (hasEnd ? " – " + vn.edu.taskmanager.calendar.EventTimeRules.endText(
+                        vn.edu.taskmanager.calendar.EventTimeRules.end(event)) : "");
             }
 
             LinearLayout topRow = new LinearLayout(activity);
