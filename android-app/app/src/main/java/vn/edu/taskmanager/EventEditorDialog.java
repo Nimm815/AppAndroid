@@ -120,7 +120,8 @@ public class EventEditorDialog extends DialogFragment {
             startTime = old.time != null && !old.time.isEmpty() ? old.time : "09:00";
             // Lấy endTime từ label (format "end:HH:mm" hoặc mặc định sau 30p)
             if (old.label != null && old.label.startsWith("end:")) {
-                endTime = old.label.substring(4);
+                // Bỏ hậu tố "+1" của sự kiện qua nửa đêm, chỉ giữ "HH:mm".
+                endTime = old.label.substring(4, Math.min(old.label.length(), 9));
             } else {
                 endTime = computeDefaultEnd(startTime);
             }
@@ -131,7 +132,7 @@ public class EventEditorDialog extends DialogFragment {
 
         btnDate.setText(selectedDate);
         btnStartTime.setText(startTime);
-        btnEndTime.setText(endTime);
+        showEndTime(btnEndTime);
         switchAllDay.setChecked(isAllDay);
         timeContainer.setVisibility(isAllDay ? View.GONE : View.VISIBLE);
 
@@ -159,13 +160,15 @@ public class EventEditorDialog extends DialogFragment {
             int h = Integer.parseInt(parts[0]);
             int m = Integer.parseInt(parts[1]);
             new TimePickerDialog(requireContext(), (view12, hourOfDay, minute) -> {
+                boolean wasOvernight = EventTimeRules.isOvernight(startTime, endTime);
                 startTime = String.format(Locale.ROOT, "%02d:%02d", hourOfDay, minute);
                 btnStartTime.setText(startTime);
-                // Tự động đẩy kết thúc sau 30 phút nếu kết thúc <= bắt đầu
-                if (endTime.compareTo(startTime) <= 0) {
+                // Sự kiện trong ngày: tự đẩy kết thúc sau 30 phút nếu kết thúc <= bắt đầu.
+                // Sự kiện đã qua nửa đêm (ví dụ ngủ 23:30 → 06:00) thì giữ nguyên giờ kết thúc.
+                if (!wasOvernight && endTime.compareTo(startTime) <= 0) {
                     endTime = computeDefaultEnd(startTime);
-                    btnEndTime.setText(endTime);
                 }
+                showEndTime(btnEndTime);
             }, h, m, true).show();
         });
 
@@ -175,7 +178,7 @@ public class EventEditorDialog extends DialogFragment {
             int m = Integer.parseInt(parts[1]);
             new TimePickerDialog(requireContext(), (view13, hourOfDay, minute) -> {
                 endTime = String.format(Locale.ROOT, "%02d:%02d", hourOfDay, minute);
-                btnEndTime.setText(endTime);
+                showEndTime(btnEndTime);
             }, h, m, true).show();
         });
 
@@ -202,10 +205,11 @@ public class EventEditorDialog extends DialogFragment {
             }
 
             if (!isAllDay) {
-                if (endTime.compareTo(startTime) <= 0) {
+                // Kết thúc sớm hơn bắt đầu = kéo sang hôm sau (hợp lệ); chỉ chặn khi trùng đúng giờ bắt đầu.
+                if (endTime.equals(startTime)) {
                     new AlertDialog.Builder(requireContext())
                             .setTitle("Thời gian không hợp lệ")
-                            .setMessage("Thời gian kết thúc phải sau thời gian bắt đầu.")
+                            .setMessage("Thời gian kết thúc phải khác thời gian bắt đầu.")
                             .setPositiveButton("Đồng ý", null)
                             .show();
                     return;
@@ -214,10 +218,12 @@ public class EventEditorDialog extends DialogFragment {
             // TC15: chặn trước khi ghi LocalStore, tạo công việc liên kết hoặc đặt chuông.
             // Sự kiện cả ngày chiếm 00:00 → 00:00 hôm sau.
             int start = isAllDay ? 0 : EventTimeRules.minutes(startTime);
-            int end = isAllDay ? EventTimeRules.DAY_MINUTES : EventTimeRules.minutes(endTime);
+            boolean overnight = !isAllDay && EventTimeRules.isOvernight(startTime, endTime);
+            int end = isAllDay ? EventTimeRules.DAY_MINUTES
+                    : EventTimeRules.minutes(endTime) + (overnight ? EventTimeRules.DAY_MINUTES : 0);
             LocalStore.Entry conflict = EventTimeRules.findConflict(store.entries("event"), selectedDate, start, end, eventId);
             if (conflict != null) {
-                String mine = isAllDay ? "Sự kiện cả ngày" : "Khoảng " + startTime + "–" + endTime;
+                String mine = isAllDay ? "Sự kiện cả ngày" : "Khoảng " + startTime + "–" + EventTimeRules.endText(end);
                 new AlertDialog.Builder(requireContext())
                         .setTitle("Trùng giờ")
                         .setMessage(mine + " trùng với “" + conflict.title + "” (" + EventTimeRules.range(conflict)
@@ -233,7 +239,7 @@ public class EventEditorDialog extends DialogFragment {
             entry.body = editDescription.getText().toString().trim();
             entry.date = selectedDate;
             entry.time = isAllDay ? "00:00" : startTime;
-            entry.label = isAllDay ? "all_day" : "end:" + endTime;
+            entry.label = isAllDay ? "all_day" : EventTimeRules.endLabel(startTime, endTime);
             entry.progress = isAllDay ? 1 : 0;
 
             int habitPos = spinnerHabit.getSelectedItemPosition();
@@ -290,6 +296,11 @@ public class EventEditorDialog extends DialogFragment {
                 spinnerReminder.setSelection(0);
             }
         }
+    }
+
+    /** Hiện giờ kết thúc; thêm "(hôm sau)" để người dùng thấy sự kiện kéo qua nửa đêm. */
+    private void showEndTime(Button button) {
+        button.setText(EventTimeRules.isOvernight(startTime, endTime) ? endTime + " (hôm sau)" : endTime);
     }
 
     private static String computeDefaultEnd(String start) {
@@ -351,21 +362,25 @@ public class EventEditorDialog extends DialogFragment {
     }
 
     private void confirmDelete(LocalStore.Entry entry) {
-        new AlertDialog.Builder(requireContext())
+        // Nút "Xóa" của form tự đóng form (fragment bị gỡ) trước khi người dùng bấm xác nhận,
+        // nên lấy sẵn Activity ở đây thay vì gọi requireContext() trong callback (gây crash).
+        android.app.Activity activity = requireActivity();
+        android.content.Context appContext = activity.getApplicationContext();
+        new AlertDialog.Builder(activity)
                 .setTitle("Xóa sự kiện?")
                 .setMessage("Bạn có muốn xóa sự kiện và lời nhắc liên quan không?")
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.delete, (d, w) -> {
-                    LocalStore store = new LocalStore(requireContext());
+                    LocalStore store = new LocalStore(appContext);
                     Reminder rem = store.findReminderByEvent(entry.id);
                     if (rem != null) {
-                        ReminderScheduler.cancel(requireContext(), rem);
+                        ReminderScheduler.cancel(appContext, rem);
                         store.deleteReminder(rem.id);
                     }
                     store.delete(entry.id);
-                    if (getActivity() instanceof MainActivity) {
-                        ((MainActivity) getActivity()).deleteCalendarEvent(entry.id);
-                        ((MainActivity) getActivity()).refreshWorkspace();
+                    if (activity instanceof MainActivity && !activity.isFinishing()) {
+                        ((MainActivity) activity).deleteCalendarEvent(entry.id);
+                        ((MainActivity) activity).refreshWorkspace();
                     }
                 })
                 .show();

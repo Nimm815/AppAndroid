@@ -12,7 +12,6 @@ import vn.edu.taskmind.productivity.domain.JournalEntry;
 import vn.edu.taskmind.productivity.repository.JournalEntryRepository;
 
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Objects;
 
@@ -51,7 +50,9 @@ public class JournalController {
     public void delete(@PathVariable long id) { entries.delete(owned(id)); }
 
     private JournalEntry save(Long id, Input body) {
-        if (body.entryDate().isAfter(LocalDateTime.now(ZoneOffset.UTC)))
+        // App gửi giờ địa phương (giờ Việt Nam), nên so với giờ địa phương của máy chủ;
+        // cho dư 2 phút phòng đồng hồ điện thoại lệch nhẹ với máy chủ.
+        if (body.entryDate().isAfter(LocalDateTime.now().plusMinutes(2)))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Thời gian nhật ký không được ở tương lai");
         JournalEntry entry = id == null ? new JournalEntry() : owned(id);
         if (id == null) entry.setUserId(user.id());

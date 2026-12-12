@@ -12,6 +12,9 @@ import vn.edu.taskmanager.data.LocalStore;
  * Hai sự kiện xung đột khi bắt đầu A &lt; kết thúc B và bắt đầu B &lt; kết thúc A,
  * nên hai sự kiện nối tiếp (A kết thúc 10:00, B bắt đầu 10:00) vẫn hợp lệ.
  *
+ * Giờ kết thúc sớm hơn giờ bắt đầu nghĩa là sự kiện kéo sang hôm sau (ví dụ ngủ 23:30 → 06:00);
+ * khi đó kết thúc được tính bằng phút &gt; 1440 và được so trùng với cả sự kiện của hôm sau.
+ *
  * Sự kiện cả ngày (quy tắc nhóm đã chốt) chiếm [00:00, 24:00) của ngày đó, tức 00:00 → 00:00 hôm sau:
  * chặn mọi sự kiện trong ngày, nhưng sự kiện bắt đầu 00:00 hôm sau vẫn hợp lệ. API dùng cùng quy tắc.
  */
@@ -58,8 +61,29 @@ public final class EventTimeRules {
         if (isAllDay(event)) return DAY_MINUTES;
         int start = start(event);
         int value = event.label != null && event.label.startsWith("end:") ? minutes(event.label.substring(4)) : -1;
+        // Sự kiện qua nửa đêm (ví dụ ngủ 23:30 → 06:00) được lưu là "end:06:00+1".
+        if (value >= 0 && event.label.endsWith(NEXT_DAY)) value += DAY_MINUTES;
         if (value <= start) value = Math.min(start + DEFAULT_LENGTH, DAY_MINUTES);
         return value;
+    }
+
+    /** Hậu tố đánh dấu giờ kết thúc thuộc ngày hôm sau. */
+    public static final String NEXT_DAY = "+1";
+
+    /** Nhãn lưu giờ kết thúc; giờ kết thúc sớm hơn giờ bắt đầu nghĩa là kết thúc vào hôm sau. */
+    public static String endLabel(String startTime, String endTime) {
+        return "end:" + endTime + (isOvernight(startTime, endTime) ? NEXT_DAY : "");
+    }
+
+    /** Kết thúc sớm hơn bắt đầu (ví dụ 23:30 → 06:00) là sự kiện kéo sang hôm sau. */
+    public static boolean isOvernight(String startTime, String endTime) {
+        int start = minutes(startTime), end = minutes(endTime);
+        return start >= 0 && end >= 0 && end < start;
+    }
+
+    /** Giờ kết thúc để hiển thị, có ghi "hôm sau" khi qua nửa đêm. */
+    public static String endText(int endMinutes) {
+        return endMinutes >= DAY_MINUTES ? text(endMinutes - DAY_MINUTES) + " hôm sau" : text(endMinutes);
     }
 
     public static boolean overlaps(int startA, int endA, int startB, int endB) {
@@ -73,14 +97,33 @@ public final class EventTimeRules {
     public static LocalStore.Entry findConflict(List<LocalStore.Entry> events, String date,
                                                 int start, int end, String excludeId) {
         LocalStore.Entry first = null;
+        int firstStart = 0;
         for (LocalStore.Entry other : events) {
             if (!"event".equals(other.type)) continue;
             if (other.id != null && other.id.equals(excludeId)) continue;
-            if (date == null || !date.equals(other.date)) continue;
-            if (!overlaps(start, end, start(other), end(other))) continue;
-            if (first == null || start(other) < start(first)) first = other;
+            // So cả ngày liền trước/liền sau để bắt trùng với sự kiện qua nửa đêm.
+            Integer offset = dayOffset(date, other.date);
+            if (offset == null) continue;
+            int otherStart = start(other) + offset, otherEnd = end(other) + offset;
+            if (!overlaps(start, end, otherStart, otherEnd)) continue;
+            if (first == null || otherStart < firstStart) { first = other; firstStart = otherStart; }
         }
         return first;
+    }
+
+    /** Độ lệch (phút) của ngày other so với ngày date: 0, ±1440, hoặc null nếu cách xa hơn 1 ngày. */
+    private static Integer dayOffset(String date, String other) {
+        if (date == null || other == null) return null;
+        if (date.equals(other)) return 0;
+        try {
+            java.time.LocalDate base = java.time.LocalDate.parse(date);
+            java.time.LocalDate value = java.time.LocalDate.parse(other);
+            if (value.equals(base.minusDays(1))) return -DAY_MINUTES;
+            if (value.equals(base.plusDays(1))) return DAY_MINUTES;
+        } catch (RuntimeException ignored) {
+            // Ngày hỏng: bỏ qua sự kiện đó khi kiểm tra trùng.
+        }
+        return null;
     }
 
     /** Sự kiện cũ (đã lưu) có đang trùng với sự kiện khác trong danh sách không. */
@@ -89,6 +132,6 @@ public final class EventTimeRules {
     }
 
     public static String range(LocalStore.Entry event) {
-        return isAllDay(event) ? "Cả ngày" : text(start(event)) + "–" + text(end(event));
+        return isAllDay(event) ? "Cả ngày" : text(start(event)) + "–" + endText(end(event));
     }
 }
