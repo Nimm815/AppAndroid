@@ -1,4 +1,5 @@
 import json
+import time
 
 import httpx
 from fastapi import HTTPException
@@ -35,13 +36,20 @@ def answer(question: str, context: dict, history: list[dict]) -> str:
         # Gemini 3 Flash models do not accept temperature/top_p/top_k.
         "generationConfig": {"maxOutputTokens": 2048},
     }
+    # Gemini đôi khi quá tải tạm thời (HTTP 429/500/503): chờ rồi thử lại tối đa 3 lần.
+    retry_status = {429, 500, 503}
+    delays = [1.5, 3.0]
     try:
-        response = httpx.post(
-            url,
-            params={"key": settings.gemini_api_key},
-            json=body,
-            timeout=httpx.Timeout(45.0, connect=8.0),
-        )
+        for attempt in range(len(delays) + 1):
+            response = httpx.post(
+                url,
+                params={"key": settings.gemini_api_key},
+                json=body,
+                timeout=httpx.Timeout(45.0, connect=8.0),
+            )
+            if response.status_code not in retry_status or attempt == len(delays):
+                break
+            time.sleep(delays[attempt])
         if response.is_error:
             try:
                 error = response.json().get("error", {})
