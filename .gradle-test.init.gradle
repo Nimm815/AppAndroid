@@ -1,0 +1,3 @@
+allprojects {
+    buildDir = new File(rootProject.projectDir.parentFile, '.gradle-test-home/build/' + project.name)
+}

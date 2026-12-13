@@ -30,6 +30,9 @@ public interface TaskDao {
     @Query("UPDATE tasks SET title = :title, scheduledDate = :date, priority = :priority WHERE id = :id")
     void editWithPriority(long id, String title, String date, int priority);
 
+    @Query("UPDATE tasks SET scheduledTime = :time WHERE id = :id")
+    void setScheduledTime(long id, String time);
+
     @Query("UPDATE tasks SET completed = :completed, progress = CASE WHEN :completed THEN 100 ELSE 0 END WHERE id = :id")
     void setCompleted(long id, boolean completed);
 

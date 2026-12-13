@@ -27,6 +27,7 @@ public class Task {
     private Byte progress = 0;
 
     @Column(name = "DueDate", nullable = true, columnDefinition = "datetime")
+    @Convert(converter = LocalDateTimeWallClockConverter.class)
     private LocalDateTime dueDate;
 
     @Column(name = "CompletedAt", nullable = true, columnDefinition = "datetime")
@@ -55,6 +56,7 @@ public class Task {
     public String getDescription() { return description; }
     public void setDescription(String value) { description=value; }
     @Column(name="StartDate", columnDefinition="datetime")
+    @Convert(converter = LocalDateTimeWallClockConverter.class)
     private LocalDateTime startDate;
     public LocalDateTime getStartDate() { return startDate; }
     public void setStartDate(LocalDateTime value) { startDate=value; }

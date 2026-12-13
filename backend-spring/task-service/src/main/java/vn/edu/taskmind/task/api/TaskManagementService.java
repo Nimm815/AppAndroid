@@ -60,7 +60,12 @@ public class TaskManagementService {
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,"Bảng tasks hiện tại không có cột ghi chú riêng.");
         Task t=id==null?new Task():task(id);
         if(id==null){t.setUserId(user.id());t.setStatus("TODO");t.setProgress((byte)0);}
-        t.setTitle(in.title().trim());t.setDescription(in.description());t.setStartDate(in.startDate());t.setDueDate(in.dueDate());t.setPriority(in.priority());
+        t.setTitle(in.title().trim());t.setDescription(in.description());
+        // These are wall-clock calendar values in MySQL DATETIME, not instants.
+        // Preserve the date/time selected by the user without timezone conversion.
+        t.setStartDate(in.startDate());
+        t.setDueDate(in.dueDate());
+        t.setPriority(in.priority());
         tasks.saveAndFlush(t);
         if(in.listId()!=null) assignments.move(user.id(),t.getTaskId(),in.listId(),0);
         else items.findByIdTaskId(t.getTaskId()).ifPresent(items::delete);

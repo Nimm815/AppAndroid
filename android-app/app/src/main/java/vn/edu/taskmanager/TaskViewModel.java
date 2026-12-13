@@ -81,6 +81,8 @@ public class TaskViewModel extends AndroidViewModel {
         write(() -> {
             if (id == 0) {
                 Task task = new Task(cleaned); task.scheduledDate = date; task.priority = priority;
+                task.scheduledTime = date.isEmpty() ? "" : new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT)
+                        .format(java.util.Calendar.getInstance().getTime());
                 task.progress = progress == null ? 0 : progress; task.completed = task.progress == 100;
                 task.note = note == null ? "" : note;
                 database.runInTransaction(() -> {
@@ -92,8 +94,14 @@ public class TaskViewModel extends AndroidViewModel {
             } else {
                 Task old = dao.findById(id);
                 if (old != null) {
+                    String scheduledTime = old.scheduledTime;
+                    if (!date.isEmpty() && (!date.equals(old.scheduledDate) || scheduledTime.isEmpty())) {
+                        scheduledTime = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT)
+                                .format(java.util.Calendar.getInstance().getTime());
+                    }
                     dao.editDetails(id, cleaned, date, priority,
                             progress == null ? old.progress : progress, note == null ? old.note : note);
+                    dao.setScheduledTime(id, date.isEmpty() ? "" : scheduledTime);
                     if (progress != null && progress != old.progress) recordLateResult(id);
                 }
             }

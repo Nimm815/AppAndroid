@@ -24,7 +24,22 @@ import java.util.Locale;
 public class AdminController {
     private final JdbcTemplate database;
 
-    public AdminController(JdbcTemplate database) { this.database = database; }
+    public AdminController(JdbcTemplate database) {
+        this.database = database;
+        // Admin audit is owned by Auth service. Create only its table so the
+        // admin endpoints do not depend on a manual, one-off SQL step.
+        database.execute("CREATE TABLE IF NOT EXISTS admin_activity ("
+                + "ActivityID BIGINT NOT NULL AUTO_INCREMENT,"
+                + "TargetUserID INT NOT NULL,"
+                + "Action VARCHAR(40) NOT NULL,"
+                + "Details VARCHAR(500) NOT NULL,"
+                + "CreatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                + "PRIMARY KEY (ActivityID),"
+                + "INDEX idx_admin_activity_created (CreatedAt),"
+                + "INDEX idx_admin_activity_target (TargetUserID),"
+                + "INDEX idx_admin_activity_action (Action)"
+                + ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci");
+    }
 
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
