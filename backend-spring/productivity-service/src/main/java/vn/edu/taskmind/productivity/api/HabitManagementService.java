@@ -13,6 +13,9 @@ import vn.edu.taskmind.productivity.repository.HabitRepository;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -25,8 +28,13 @@ public class HabitManagementService {
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String DEFAULT_ICON = "🌱";
     private static final String DEFAULT_COLOR = "#5B6FDE";
-    // The existing Description column carries the weekday mask for CUSTOM schedules.
+    private static final String DEFAULT_UNIT = "lần";
+    // Cột Description có sẵn mang thêm các ký hiệu ẩn: ngày lặp (CUSTOM), giờ nhắc, đơn vị mục tiêu.
+    private static final String MARKER_START = "[[TASKMIND_";
     private static final String WEEKDAYS_PREFIX = "[[TASKMIND_WEEKDAYS:";
+    private static final String REMINDER_PREFIX = "[[TASKMIND_REMINDER:";
+    private static final String UNIT_PREFIX = "[[TASKMIND_UNIT:";
+    private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
     private final HabitRepository habits;
     private final HabitLogRepository logs;
     private final CurrentUser user;
@@ -54,27 +62,59 @@ public class HabitManagementService {
         };
     }
 
-    private int customWeekdays(Habit habit) {
+    /**
+     * Các dòng đầu của Description dạng [[TASKMIND_TEN:giá trị]] là thông tin ẩn (ngày lặp, giờ nhắc,
+     * đơn vị mục tiêu) vì bảng habits chưa có cột riêng. Hàm này trả về giá trị của một ký hiệu, hoặc null.
+     */
+    private static String marker(Habit habit, String prefix) {
         String description = habit.getDescription();
-        if (description == null || !description.startsWith(WEEKDAYS_PREFIX)) return 0;
-        int end = description.indexOf("]]", WEEKDAYS_PREFIX.length());
-        if (end < 0) return 0;
-        try { return Integer.parseInt(description.substring(WEEKDAYS_PREFIX.length(), end)) & 127; }
+        if (description == null) return null;
+        for (String line : description.split("\n", -1)) {
+            if (!line.startsWith(MARKER_START) || !line.endsWith("]]")) break;
+            if (line.startsWith(prefix)) return line.substring(prefix.length(), line.length() - 2);
+        }
+        return null;
+    }
+
+    private int customWeekdays(Habit habit) {
+        String value = marker(habit, WEEKDAYS_PREFIX);
+        if (value == null) return 0;
+        try { return Integer.parseInt(value) & 127; }
         catch (NumberFormatException ignored) { return 0; }
     }
 
-    private String userDescription(Habit habit) {
-        String description = habit.getDescription();
-        if (description == null || !description.startsWith(WEEKDAYS_PREFIX)) return description;
-        int end = description.indexOf("]]", WEEKDAYS_PREFIX.length());
-        if (end < 0) return description;
-        String visible = description.substring(end + 2);
-        return visible.startsWith("\n") ? visible.substring(1) : visible;
+    private LocalTime reminderTime(Habit habit) {
+        String value = marker(habit, REMINDER_PREFIX);
+        if (value == null) return null;
+        try { return LocalTime.parse(value); }
+        catch (DateTimeParseException ignored) { return null; }
     }
 
-    private String storedDescription(String description, int mask, boolean custom) {
-        String visible = description == null ? "" : description;
-        return custom ? WEEKDAYS_PREFIX + mask + "]]\n" + visible : visible;
+    private String targetUnit(Habit habit) {
+        String value = marker(habit, UNIT_PREFIX);
+        return value == null || value.isBlank() ? DEFAULT_UNIT : value;
+    }
+
+    /** Phần mô tả người dùng nhập, đã bỏ các dòng ký hiệu ẩn ở đầu. */
+    private String userDescription(Habit habit) {
+        String description = habit.getDescription();
+        if (description == null) return null;
+        String visible = description;
+        while (visible.startsWith(MARKER_START)) {
+            int end = visible.indexOf("]]");
+            if (end < 0) break;
+            visible = visible.substring(end + 2);
+            if (visible.startsWith("\n")) visible = visible.substring(1);
+        }
+        return visible;
+    }
+
+    private String storedDescription(String description, int mask, boolean custom, LocalTime reminder, String unit) {
+        StringBuilder stored = new StringBuilder();
+        if (custom) stored.append(WEEKDAYS_PREFIX).append(mask).append("]]\n");
+        if (reminder != null) stored.append(REMINDER_PREFIX).append(reminder.format(HH_MM)).append("]]\n");
+        if (unit != null && !unit.equals(DEFAULT_UNIT)) stored.append(UNIT_PREFIX).append(unit).append("]]\n");
+        return stored.append(description == null ? "" : description).toString();
     }
 
     private View view(Habit habit) {
@@ -121,7 +161,7 @@ public class HabitManagementService {
         return new View(habit.getHabitId(), habit.getHabitName(), userDescription(habit), DEFAULT_ICON, DEFAULT_COLOR,
                 weekdayMask, habit.getStartDate(), true, completed.contains(today), actualToday, streak, longest,
                 Math.toIntExact(completedDays), Math.toIntExact(scheduledDays), rate,
-                habit.getTargetCount(), "lần", null, false);
+                habit.getTargetCount(), targetUnit(habit), reminderTime(habit), reminderTime(habit) != null);
     }
 
     public List<View> all() {
@@ -134,10 +174,11 @@ public class HabitManagementService {
     public View save(Integer id, Input input) {
         if (input.startDate().isBefore(LocalDate.of(2000, 1, 1)))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ngày bắt đầu phải từ năm 2000 trở đi");
-        if (input.targetUnit() != null && !input.targetUnit().isBlank() && !input.targetUnit().equals("lần"))
-            throw unsupported("Đơn vị mục tiêu chưa có cột lưu trong bảng habits hiện tại.");
-        if (Boolean.TRUE.equals(input.reminderEnabled()))
-            throw unsupported("Bảng habits hiện tại không lưu giờ nhắc riêng cho thói quen.");
+        String unit = input.targetUnit() == null || input.targetUnit().isBlank() ? DEFAULT_UNIT : input.targetUnit().trim();
+        if (unit.contains("]") || unit.contains("\n"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Đơn vị mục tiêu không được chứa ký tự ] hoặc xuống dòng");
+        LocalTime reminder = Boolean.TRUE.equals(input.reminderEnabled())
+                ? (input.reminderTime() == null ? LocalTime.of(9, 0) : input.reminderTime()) : null;
 
         int mask = input.weekdays();
         if (mask < 1 || mask > 127)
@@ -167,7 +208,7 @@ public class HabitManagementService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Mục tiêu mới thấp hơn dữ liệu đã ghi nhận");
 
         habit.setHabitName(input.name().trim());
-        habit.setDescription(storedDescription(input.description(), mask, frequency.equals("CUSTOM")));
+        habit.setDescription(storedDescription(input.description(), mask, frequency.equals("CUSTOM"), reminder, unit));
         habit.setFrequency(frequency);
         habit.setStartDate(storedStart);
         habit.setEndDate(input.endDate());
