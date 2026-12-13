@@ -13,7 +13,6 @@ import vn.edu.taskmind.productivity.repository.HabitRepository;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
@@ -195,8 +194,8 @@ public class HabitManagementService {
         log.setActualCount(count);
         log.setStatus(count == 0 ? "MISSED" : count >= habit.getTargetCount() ? "COMPLETED" : "PARTIAL");
         log.setNote(note);
-        if (log.getCreatedAt() == null) log.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        log.setUpdatedAt(LocalDateTime.now(ZoneOffset.UTC));
+        if (log.getCreatedAt() == null) log.setCreatedAt(LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")));
+        log.setUpdatedAt(LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")));
         logs.saveAndFlush(log);
         return view(habit);
     }

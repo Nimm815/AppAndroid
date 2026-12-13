@@ -12,7 +12,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.net.InetAddress;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -187,7 +186,7 @@ public class AdminController {
     private void audit(long userId, String action, String details) {
         try {
             database.update("INSERT INTO admin_activity(TargetUserID,Action,Details,CreatedAt) VALUES (?,?,?,?)",
-                    userId, action, details, LocalDateTime.now(ZoneOffset.UTC));
+                    userId, action, details, LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")));
         } catch (DataAccessException error) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Chưa có bảng admin_activity. Hãy chạy backend-spring/database/admin_activity.sql trong MySQL Workbench.");

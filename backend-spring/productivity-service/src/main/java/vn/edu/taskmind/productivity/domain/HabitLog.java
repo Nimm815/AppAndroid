@@ -41,14 +41,14 @@ public class HabitLog {
 
     @PrePersist
     private void initializeTimestamps() {
-        java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC);
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
         if (createdAt == null) createdAt = now;
         updatedAt = now;
         if (actualCount == null) actualCount = 0;
     }
 
     @PreUpdate
-    private void updateTimestamp() { updatedAt = java.time.LocalDateTime.now(java.time.ZoneOffset.UTC); }
+    private void updateTimestamp() { updatedAt = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")); }
 
     public Long getHabitLogId() { return habitLogId; }
     public void setHabitLogId(Long habitLogId) { this.habitLogId = habitLogId; }

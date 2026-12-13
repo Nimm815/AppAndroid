@@ -3,7 +3,6 @@ package vn.edu.taskmind.productivity.domain;
 import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 
 /** Maps only columns in the existing productivity_db.habits table. */
 @Entity
@@ -35,13 +34,13 @@ public class Habit {
 
     @PrePersist
     private void initializeTimestamps() {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
         if (createdAt == null) createdAt = now;
         if (updatedAt == null) updatedAt = now;
     }
 
     @PreUpdate
-    private void updateTimestamp() { updatedAt = LocalDateTime.now(ZoneOffset.UTC); }
+    private void updateTimestamp() { updatedAt = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")); }
 
     public Integer getHabitId() { return habitId; }
     public void setHabitId(Integer value) { habitId = value; }
