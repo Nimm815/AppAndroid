@@ -68,6 +68,9 @@ public class MainActivity extends AppCompatActivity implements TaskAdapter.Liste
         if (isFinishing()) return;
         String currentStorage = vn.edu.taskmanager.auth.Session.storage(this, "personal_tasks.db");
         if (accountStorageNamespace != null && !accountStorageNamespace.equals(currentStorage)) {
+            // Đã đổi tài khoản: recreate() giữ lại ViewModel cũ (đang trỏ vào database của tài khoản trước),
+            // nên phải xóa ViewModel trước để màn hình mới mở đúng database của tài khoản hiện tại.
+            getViewModelStore().clear();
             recreate();
             return;
         }
