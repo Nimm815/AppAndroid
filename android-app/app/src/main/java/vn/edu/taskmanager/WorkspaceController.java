@@ -1529,9 +1529,10 @@ public class WorkspaceController {
                             }).show();
                 } else {
                     new AlertDialog.Builder(activity).setTitle(item.title)
-                            .setItems(new String[]{"Xem chi tiết", item.bookmarked ? "Bỏ đánh dấu" : "Đánh dấu"}, (dialog, which) -> {
+                            .setItems(new String[]{"Xem chi tiết", item.bookmarked ? "Bỏ đánh dấu" : "Đánh dấu", "Xóa khỏi nhật ký"}, (dialog, which) -> {
                                 if (which == 0) card.performClick();
-                                else if (btnBookmark != null) btnBookmark.performClick();
+                                else if (which == 1) { if (btnBookmark != null) btnBookmark.performClick(); }
+                                else confirmDeleteActivity(item.id, item.title);
                             }).show();
                 }
             });
@@ -1556,6 +1557,19 @@ public class WorkspaceController {
                 text(rows, "Không tìm thấy nội dung phù hợp", 16);
             }
         }
+    }
+
+    /** Xóa một dòng "Hoạt động" (kết quả ngày cũ do app tự ghi); công việc/thói quen gốc không bị xóa. */
+    private void confirmDeleteActivity(String key, String title) {
+        new AlertDialog.Builder(activity)
+                .setTitle("Xóa hoạt động này?")
+                .setMessage("Xóa “" + title + "” khỏi nhật ký của ngày đó. Công việc/thói quen gốc vẫn được giữ nguyên.")
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (d, w) -> {
+                    history.delete(key);
+                    refreshJournal();
+                })
+                .show();
     }
 
     private void confirmDeleteNote(String id, String title) {

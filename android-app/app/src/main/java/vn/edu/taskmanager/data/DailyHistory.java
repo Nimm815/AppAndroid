@@ -136,6 +136,26 @@ public class DailyHistory {
             write(rows);
         }
     }
+    /**
+     * Xóa một dòng hoạt động khỏi nhật ký. Khóa bị xóa được ghi nhớ để lần tổng hợp
+     * hoặc đồng bộ sau không tự tạo lại dòng đó.
+     */
+    public void delete(String key) {
+        synchronized (DailyHistory.class) {
+            Set<String> deleted = deletedKeys();
+            deleted.add(key);
+            preferences.edit().putString("deleted", new JSONArray(deleted).toString()).apply();
+            write(rows());
+        }
+    }
+    private Set<String> deletedKeys() {
+        Set<String> keys = new HashSet<>();
+        try {
+            JSONArray data = new JSONArray(preferences.getString("deleted", "[]"));
+            for (int i = 0; i < data.length(); i++) keys.add(data.getString(i));
+        } catch (JSONException error) { throw new IllegalStateException("Không đọc được danh sách hoạt động đã xóa", error); }
+        return keys;
+    }
     public void annotate(Row row, String note) {
         synchronized (DailyHistory.class) {
             List<Row> rows = rows();
@@ -148,8 +168,9 @@ public class DailyHistory {
     }
     private void write(List<Row> rows, boolean notifySync) {
         JSONArray data = new JSONArray();
+        Set<String> deleted = deletedKeys();
         try {
-            for (Row row : rows) data.put(new JSONObject().put("key", row.key).put("date", row.date)
+            for (Row row : rows) if (!deleted.contains(row.key)) data.put(new JSONObject().put("key", row.key).put("date", row.date)
                     .put("kind", row.kind).put("sourceId", row.sourceId).put("title", row.title)
                     .put("note", row.note).put("progress", row.progress).put("bookmarked", row.bookmarked));
         } catch (JSONException error) { throw new IllegalStateException(error); }
