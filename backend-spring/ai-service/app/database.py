@@ -29,7 +29,7 @@ def save_exchange(user_id: int, chat_id: int | None, question: str, answer: str)
                 title = question.strip()[:200] or "Cuộc trò chuyện mới"
                 cursor.execute(
                     "INSERT INTO aichats (UserID, Title, CreatedAt, UpdatedAt) "
-                    "VALUES (%s, %s, UTC_TIMESTAMP(), UTC_TIMESTAMP())",
+                    "VALUES (%s, %s, NOW(), NOW())",
                     (user_id, title),
                 )
                 chat_id = cursor.lastrowid
@@ -41,12 +41,12 @@ def save_exchange(user_id: int, chat_id: int | None, question: str, answer: str)
                 if cursor.fetchone() is None:
                     raise LookupError("Không tìm thấy cuộc trò chuyện")
                 cursor.execute(
-                    "UPDATE aichats SET UpdatedAt=UTC_TIMESTAMP() WHERE ChatID=%s",
+                    "UPDATE aichats SET UpdatedAt=NOW() WHERE ChatID=%s",
                     (chat_id,),
                 )
             cursor.executemany(
                 "INSERT INTO aichatmessages (ChatID, Role, Content, CreatedAt) "
-                "VALUES (%s, %s, %s, UTC_TIMESTAMP())",
+                "VALUES (%s, %s, %s, NOW())",
                 [(chat_id, "user", question), (chat_id, "assistant", answer)],
             )
         connection.commit()

@@ -143,7 +143,7 @@ public final class WorkspaceSyncWorker extends Worker {
             Task local=findMatchingTask(db,remote);
             if(local==null) {
                 String title=remote.title==null?"":remote.title;
-                local=new Task(title);local.scheduledDate=remote.dueDate==null?"":remote.dueDate.substring(0,10);
+                local=new Task(title);local.scheduledDate=remoteTaskDate(remote);
                 local.priority=localPriority(remote.priority);local.progress=remote.progress;local.completed=remote.progress>=100;
                 local.note=remote.description==null?"":remote.description;
                 long newId=db.taskDao().insertFromSync(local);if(newId<1)continue;local.id=newId;
@@ -163,7 +163,7 @@ public final class WorkspaceSyncWorker extends Worker {
             Integer remoteId=taskIds.get(key);
             if(remoteId==null)for(CloudModels.Task candidate:remoteTasks)
                 if(!matchedRemoteTasks.contains(candidate.id)&&Objects.equals(candidate.title,local.title)
-                        &&Objects.equals(candidate.dueDate==null?"":candidate.dueDate.substring(0,10),local.scheduledDate==null?"":local.scheduledDate)){remoteId=candidate.id;break;}
+                        &&Objects.equals(remoteTaskDate(candidate),local.scheduledDate==null?"":local.scheduledDate)){remoteId=candidate.id;break;}
             CloudModels.Task saved;
             if(remoteId!=null&&byRemoteId.containsKey(remoteId)) saved=execute(api.updateTask(remoteId,body));
             else saved=execute(api.createTask(body));
@@ -182,13 +182,19 @@ public final class WorkspaceSyncWorker extends Worker {
         body.put("title",local.title);body.put("description",local.note==null||local.note.isBlank()?null:local.note);
         body.put("notes",null);body.put("priority",switch(local.priority){case 1->"URGENT";case 3->"HIGH";case 4->"LOW";default->"MEDIUM";});
         String date=local.scheduledDate==null? "":local.scheduledDate;
-        if(!date.isBlank()){body.put("startDate",date+"T00:00:00");body.put("dueDate",date+"T23:59:00");}
+        // Công việc của một ngày: bắt đầu 00:00 ngày đó, kết thúc 00:00 ngày hôm sau (giờ Việt Nam).
+        if(!date.isBlank()){body.put("startDate",date+"T00:00:00");body.put("dueDate",addDays(date,1)+"T00:00:00");}
         for(TaskListWithTasks row:db.taskListDao().allLists())for(Task t:row.tasks)
             if(t.id==local.id){Integer listId=lists.get(row.list.id);if(listId!=null)body.put("listId",listId);}
         return body;
     }
+    /** Ngày của công việc lấy theo StartDate (DueDate là 00:00 hôm sau); dữ liệu cũ thiếu StartDate thì dùng DueDate. */
+    private String remoteTaskDate(CloudModels.Task remote){
+        if(remote.startDate!=null&&remote.startDate.length()>=10)return remote.startDate.substring(0,10);
+        return remote.dueDate!=null&&remote.dueDate.length()>=10?remote.dueDate.substring(0,10):"";
+    }
     private Task findMatchingTask(TaskDatabase db,CloudModels.Task remote) {
-        String date=remote.dueDate==null?"":remote.dueDate.substring(0,10);
+        String date=remoteTaskDate(remote);
         for(Task local:db.taskDao().allTasks())
             if(Objects.equals(local.title,remote.title)&&Objects.equals(local.scheduledDate==null?"":local.scheduledDate,date))return local;
         return null;

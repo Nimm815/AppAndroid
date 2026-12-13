@@ -2,7 +2,6 @@ package vn.edu.taskmind.task.domain;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 
 @Entity
 @Table(name = "tasklists")
@@ -39,7 +38,7 @@ public class TaskList {
 
     @PrePersist
     private void initializeTimestamps() {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
         if (createdAt == null) createdAt = now;
     }
 }

@@ -66,11 +66,11 @@ public class TaskManagementService {
         else items.findByIdTaskId(t.getTaskId()).ifPresent(items::delete);
         items.flush();return view(t);
     }
-    public TaskView complete(int id,boolean completed) { Task t=task(id); t.setProgress((byte)(completed?100:0));t.setStatus(completed?"COMPLETED":"TODO");t.setCompletedAt(completed?LocalDateTime.now(ZoneOffset.UTC):null); return view(t); }
+    public TaskView complete(int id,boolean completed) { Task t=task(id); t.setProgress((byte)(completed?100:0));t.setStatus(completed?"COMPLETED":"TODO");t.setCompletedAt(completed?LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")):null); return view(t); }
     public TaskView progress(int id,int progress) {
         Task t=task(id);t.setProgress((byte)progress);
         t.setStatus(progress==100?"COMPLETED":progress==0?"TODO":"IN_PROGRESS");
-        t.setCompletedAt(progress==100?LocalDateTime.now(ZoneOffset.UTC):null);
+        t.setCompletedAt(progress==100?LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")):null);
         return view(t);
     }
     public TaskView move(int id,int listId) { task(id);list(listId);assignments.move(user.id(),id,listId,0);return view(task(id)); }

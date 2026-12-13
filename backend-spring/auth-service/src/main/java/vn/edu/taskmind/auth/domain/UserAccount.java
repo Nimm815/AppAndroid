@@ -2,7 +2,6 @@ package vn.edu.taskmind.auth.domain;
 
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 
 /** Maps only columns in the existing taskmind_auth_db.users table. */
 @Entity
@@ -49,11 +48,11 @@ public class UserAccount {
 
     @PrePersist
     private void initializeTimestamps() {
-        LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
         if (createdAt == null) createdAt = now;
         if (updatedAt == null) updatedAt = now;
     }
 
     @PreUpdate
-    private void updateTimestamp() { updatedAt = LocalDateTime.now(ZoneOffset.UTC); }
+    private void updateTimestamp() { updatedAt = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")); }
 }
